@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         session = Path.cwd() / ".myhand" / "sessions" / stamp
+    print(f"session: {session}", file=sys.stderr, flush=True)
     provider = ChatCompletionsProvider(
         cfg.base_url,
         cfg.model,

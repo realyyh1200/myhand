@@ -133,3 +133,47 @@ def test_interrupt_endpoint_stops_running_session(web_server):
                 assert event["data"]["status"] == "interrupted"
                 break
     assert len(model.requests) == 1
+
+
+def test_cli_session_appears_in_history_and_can_continue_in_web(web_server, tmp_path):
+    model, token, base = web_server
+    sid = "20261220-120000-abc1"
+    cli_dir = tmp_path / ".myhand" / "sessions" / sid
+    cli_dir.mkdir(parents=True)
+    items = [{"role": "user", "content": "from cli"}, {"role": "assistant", "content": "cli done"}]
+    cli_dir.joinpath("transcript.json").write_text(json.dumps(items), encoding="utf-8")
+    cli_dir.joinpath("transcript.last_good.json").write_text(json.dumps(items), encoding="utf-8")
+    cli_dir.joinpath(".state").mkdir()
+    cli_dir.joinpath(".state", "meta.json").write_text(json.dumps({"turn": 1}), encoding="utf-8")
+
+    listing = json.loads(request(base, token, "/api/sessions")[1])["sessions"]
+    history = next(s for s in listing if s["id"] == sid)
+    assert history["open"] is False and history["turn"] == 1
+
+    state = json.loads(request(base, token, "/api/sessions", "POST", {"sid": sid})[1])
+    assert state["items"] == items and state["meta"]["turn"] == 1
+
+    model.responses = [text_response("continued")]
+    with open_events(base, token, sid) as resp:
+        first = read_event(resp)
+        assert first["type"] == "snapshot"
+        assert first["data"]["items"] == items
+        assert request(base, token, "/api/send", "POST", {"session": sid, "text": "continue"})[0] == 202
+        while True:
+            event = read_event(resp)
+            if event and event["type"] == "finished":
+                assert event["data"]["status"] == "done"
+                break
+
+    final = json.loads(request(base, token, f"/api/state?session={sid}")[1])
+    assert [item.get("content") for item in final["items"]][:2] == ["from cli", "cli done"]
+    assert final["items"][-2]["content"] == "continued"
+    assert final["meta"]["turn"] == 2
+
+
+def test_open_rejects_path_traversal_session_id(web_server, tmp_path):
+    _model, token, base = web_server
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        request(base, token, "/api/sessions", "POST", {"sid": "../evil"})
+    assert exc.value.code == 400
+    assert not (tmp_path.parent / "evil").exists()

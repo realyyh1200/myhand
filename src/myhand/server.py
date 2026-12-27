@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import queue
+import re
 import secrets
 import threading
 from datetime import datetime
@@ -28,6 +29,7 @@ STATIC_FILES = {
 MAX_BODY = 1024 * 1024
 # <link>/<script> tags cannot carry the URL token; these assets hold no session data.
 PUBLIC_STATIC = {"/app.js", "/style.css"}
+SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 class Session:
@@ -93,15 +95,24 @@ class Hub:
             retry_base_s=cfg.retry_base_s,
         )
 
+    @staticmethod
+    def _check_sid(sid: str) -> None:
+        if not SID_RE.fullmatch(sid):
+            raise ValueError(f"invalid session id: {sid!r}")
+
+    def sessions_dir(self) -> Path:
+        return self.base_dir / ".myhand" / "sessions"
+
     def create(self, sid: str | None = None) -> Session:
         with self.lock:
             sid = sid or f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+            self._check_sid(sid)
             if sid in self.sessions:
                 raise ValueError(f"session {sid} already exists")
             session = Session(sid)
             cfg = self.config
             agent = Agent(
-                self.base_dir / ".myhand" / "sessions" / sid,
+                self.sessions_dir() / sid,
                 self._provider(),
                 max_turns=cfg.max_turns,
                 max_cost_usd=cfg.max_cost_usd,
@@ -110,9 +121,19 @@ class Hub:
                 pricing=cfg.pricing or None,
                 observer=lambda event, data, s=session: s.emit(event, data),
             )
+            # A CLI-created session already has a transcript on disk; show it before the first send.
+            if (self.sessions_dir() / sid / "transcript.json").exists() or agent.last_good_path.exists():
+                agent.start("")
             session.controller = Controller(agent)
             self.sessions[sid] = session
             return session
+
+    def open(self, sid: str) -> Session:
+        """Open an existing session (from memory or disk), e.g. one started by the CLI."""
+        self._check_sid(sid)
+        with self.lock:
+            existing = self.sessions.get(sid)
+        return existing if existing is not None else self.create(sid)
 
     def get(self, sid: str | None) -> Session:
         with self.lock:
@@ -122,9 +143,40 @@ class Hub:
                 raise KeyError(f"unknown session: {sid}")
             return self.sessions[sid]
 
+    def disk_sessions(self) -> list[dict[str, Any]]:
+        """Summarise session directories created by the CLI or previous web runs."""
+        root = self.sessions_dir()
+        if not root.is_dir():
+            return []
+        found: list[dict[str, Any]] = []
+        for path in root.iterdir():
+            if not path.is_dir() or not SID_RE.fullmatch(path.name):
+                continue
+            transcript = path / "transcript.json"
+            last_good = path / "transcript.last_good.json"
+            if not transcript.exists() and not last_good.exists():
+                continue
+            meta_path = path / ".state" / "meta.json"
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict):
+                    meta = {}
+            except (OSError, ValueError):
+                meta = {}
+            updated = 0.0
+            for candidate in (transcript, last_good):
+                if candidate.exists():
+                    updated = max(updated, candidate.stat().st_mtime)
+            found.append({"id": path.name, "turn": meta.get("turn", 0), "updated": updated})
+        found.sort(key=lambda item: item["updated"], reverse=True)
+        return found
+
     def list_sessions(self) -> list[dict[str, Any]]:
         with self.lock:
-            return [s.state() for s in self.sessions.values()]
+            sessions = [dict(s.state(), open=True) for s in self.sessions.values()]
+        opened = {s["id"] for s in sessions}
+        sessions.extend(dict(item, open=False) for item in self.disk_sessions() if item["id"] not in opened)
+        return sessions
 
     def send(self, sid: str, text: str) -> None:
         session = self.get(sid)
@@ -254,7 +306,9 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
             try:
                 body = self._read_body()
                 if path == "/api/sessions":
-                    self._json(201, hub.create(body.get("sid")).state())
+                    sid = body.get("sid")
+                    session = hub.open(str(sid)) if sid is not None else hub.create()
+                    self._json(201, session.state())
                 elif path == "/api/send":
                     hub.send(str(body.get("session")), str(body.get("text") or ""))
                     self._json(202, {"ok": True})

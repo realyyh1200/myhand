@@ -201,20 +201,34 @@ function connect(id) {
   };
 }
 
-async function refreshSessions(preferred) {
+async function refreshSessions(preferred, forceOpen = false) {
   const data = await api('/api/sessions');
+  const sessions = data.sessions || [];
+  const byId = new Map(sessions.map((s) => [s.id, s]));
   const select = $('session');
   select.textContent = '';
-  for (const s of data.sessions || []) {
-    const opt = el('option', '', s.id);
+  const openGroup = el('optgroup');
+  openGroup.label = '当前打开';
+  const historyGroup = el('optgroup');
+  historyGroup.label = '历史会话（点击继续）';
+  for (const s of sessions) {
+    const opt = el('option', '', s.open ? s.id : `${s.id} · turn ${s.turn || 0}`);
     opt.value = s.id;
-    select.appendChild(opt);
+    (s.open ? openGroup : historyGroup).appendChild(opt);
   }
-  const target = preferred || select.value || (data.sessions[0] && data.sessions[0].id);
-  if (target) {
-    select.value = target;
-    connect(target);
+  if (openGroup.children.length) select.appendChild(openGroup);
+  if (historyGroup.children.length) select.appendChild(historyGroup);
+
+  const target = preferred || select.value || (sessions[0] && sessions[0].id);
+  if (!target) return;
+  const info = byId.get(target);
+  if (forceOpen || (info && !info.open)) {
+    await api('/api/sessions', 'POST', { sid: target });
+    await refreshSessions(target);
+    return;
   }
+  select.value = target;
+  connect(target);
 }
 
 async function submitTask() {
@@ -281,7 +295,7 @@ $('new-session').onclick = async () => {
   }
 };
 
-$('session').onchange = (e) => connect(e.target.value);
+$('session').onchange = (e) => refreshSessions(e.target.value, true).catch((err) => addNotice(`打开失败：${err.message}`));
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
