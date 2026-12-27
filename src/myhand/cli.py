@@ -10,12 +10,13 @@ from typing import Any
 
 from .config import ConfigError, load_config
 from .runtime.agent import Agent
-from .runtime.providers import ChatCompletionsProvider, ModelError
+from .runtime.providers import ModelError, get_provider
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="myhand", description="Minimal coding agent (learning project)")
     parser.add_argument("-p", "--prompt", help="Run headless with the given task")
+    parser.add_argument("--provider", choices=["chat", "anthropic"], help="Model provider protocol")
     parser.add_argument("--config", help="Path to a config JSON file")
     parser.add_argument("--session", help="Session directory (default: .myhand/sessions/<timestamp>)")
     parser.add_argument("--model", help="Override the model name")
@@ -27,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     overrides = {
+        "provider": args.provider,
         "model": args.model,
         "base_url": args.base_url,
         "max_turns": args.max_turns,
@@ -60,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         session = Path.cwd() / ".myhand" / "sessions" / stamp
     print(f"session: {session}", file=sys.stderr, flush=True)
-    provider = ChatCompletionsProvider(
+    provider = get_provider(cfg.provider)(
         cfg.base_url,
         cfg.model,
         api_key=cfg.api_key,

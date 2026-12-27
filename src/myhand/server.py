@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 from .config import Config
 from .control import Controller
 from .runtime.agent import Agent
-from .runtime.providers import ChatCompletionsProvider
+from .runtime.providers import Provider, get_provider
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 STATIC_FILES = {
@@ -83,9 +83,9 @@ class Hub:
         self.sessions: dict[str, Session] = {}
         self.lock = threading.Lock()
 
-    def _provider(self) -> ChatCompletionsProvider:
+    def _provider(self) -> Provider:
         cfg = self.config
-        return ChatCompletionsProvider(
+        return get_provider(cfg.provider)(
             cfg.base_url,
             cfg.model,
             api_key=cfg.api_key,

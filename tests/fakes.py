@@ -39,6 +39,8 @@ class FakeModelServer:
     def __init__(self, responses: list[Any] | None = None) -> None:
         self.responses = list(responses or [])
         self.requests: list[dict[str, Any]] = []
+        self.paths: list[str] = []
+        self.headers_list: list[dict[str, Any]] = []
         self.authorizations: list[str] = []
         self.on_request: Callable[[int, dict[str, Any]], None] | None = None
         self.status_for_request: Callable[[int, dict[str, Any]], int] | None = None
@@ -51,6 +53,8 @@ class FakeModelServer:
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
                 outer.requests.append(payload)
+                outer.paths.append(self.path)
+                outer.headers_list.append(dict(self.headers))
                 outer.authorizations.append(self.headers.get("Authorization", ""))
                 if outer.on_request:
                     outer.on_request(len(outer.requests), payload)
@@ -148,6 +152,10 @@ def text_response(text: str):
 
 def sse_chunks(*payloads: dict[str, Any], done: bool = True) -> SseResponse:
     return SseResponse([json.dumps(payload) for payload in payloads], done=done)
+
+
+def anthropic_sse(events: list[dict[str, Any]]) -> SseResponse:
+    return sse_chunks(*events, done=False)
 
 
 def sse_text_chunks(text: str, *, parts: int = 2, usage: dict[str, Any] | None = None) -> SseResponse:

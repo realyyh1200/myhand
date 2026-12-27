@@ -22,6 +22,7 @@ class ConfigError(Exception):
 
 @dataclass
 class Config:
+    provider: str = "chat"
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
     api_key: str = ""
@@ -82,6 +83,7 @@ def load_config(
         data.update(_read_json(Path.cwd() / "myhand.json"))
 
     env_fields = {
+        "MYHAND_PROVIDER": "provider",
         "MYHAND_BASE_URL": "base_url",
         "MYHAND_MODEL": "model",
         "MYHAND_API_KEY_ENV": "api_key_env",
@@ -110,7 +112,11 @@ def load_config(
     else:
         api_key = env.get(api_key_env, "")
 
-    base_url = str(data.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    provider = str(data.get("provider") or "chat")
+    if provider not in {"chat", "anthropic"}:
+        raise ConfigError("provider 必须是 chat 或 anthropic")
+    default_base = "https://api.anthropic.com" if provider == "anthropic" else DEFAULT_BASE_URL
+    base_url = str(data.get("base_url") or default_base).rstrip("/")
     if not api_key and not _is_local_url(base_url):
         raise ConfigError(
             f"缺少 API key：请设置环境变量 {api_key_env}，或在配置 JSON 中填写 api_key / api_key_env"
@@ -122,6 +128,7 @@ def load_config(
         raise ConfigError("pricing must be an object mapping rate names to numbers")
 
     return Config(
+        provider=provider,
         base_url=base_url,
         model=str(data.get("model") or DEFAULT_MODEL),
         api_key=api_key,
