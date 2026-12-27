@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
-    from .providers import ModelError, Provider
+    from .providers import ModelError, Provider, StreamCancelled
 except ImportError:
     # Task containers copy runtime/*.py flat, with no parent package.
-    from providers import ModelError, Provider
+    from providers import ModelError, Provider, StreamCancelled
 
 DEFAULT_TIMEOUT_S = 120
 DEFAULT_OUTPUT_MAX_CHARS = 40000
@@ -499,8 +499,16 @@ class Agent:
             sent_items = list(self.items)
             try:
                 resp = self.provider.send(
-                    self.system_prompt(), sent_items, self.tools, listener=self._on_stream
+                    self.system_prompt(),
+                    sent_items,
+                    self.tools,
+                    listener=self._on_stream,
+                    cancel_check=self.cancel_check,
                 )
+            except StreamCancelled:
+                self.save_transcript()
+                self.save_meta()
+                return "interrupted", ""
             except ModelError as exc:
                 if (
                     exc.status in {400, 422}

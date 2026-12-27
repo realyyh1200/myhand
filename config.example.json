@@ -4,6 +4,7 @@
   "api_key_env": "MYHAND_API_KEY",
   "bash_timeout_s": 120,
   "request_timeout_s": 120,
+  "stall_timeout_s": 30,
   "max_retries": 2,
   "retry_base_s": 1.0,
   "max_turns": 20,

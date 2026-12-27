@@ -21,6 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", help="Override the model name")
     parser.add_argument("--base-url", help="Override the OpenAI-compatible base URL")
     parser.add_argument("--max-turns", type=int, help="Override max turns")
+    parser.add_argument("--stall-timeout", type=float, help="Seconds without stream data before retrying")
     parser.add_argument("--web", action="store_true", help="Start the local web interface")
     parser.add_argument("--port", type=int, default=8765, help="Port for --web (default: 8765)")
     args = parser.parse_args(argv)
@@ -29,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
         "model": args.model,
         "base_url": args.base_url,
         "max_turns": args.max_turns,
+        "stall_timeout_s": args.stall_timeout,
     }
     try:
         cfg = load_config(args.config, overrides)
@@ -62,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg.model,
         api_key=cfg.api_key,
         timeout_s=cfg.request_timeout_s,
+        stall_s=cfg.stall_timeout_s,
         max_retries=cfg.max_retries,
         retry_base_s=cfg.retry_base_s,
     )

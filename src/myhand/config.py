@@ -28,6 +28,7 @@ class Config:
     api_key_env: str = DEFAULT_API_KEY_ENV
     bash_timeout_s: int = 120
     request_timeout_s: float = 120.0
+    stall_timeout_s: float = 30.0
     max_retries: int = 2
     retry_base_s: float = 1.0
     max_turns: int = 20
@@ -86,6 +87,7 @@ def load_config(
         "MYHAND_API_KEY_ENV": "api_key_env",
         "MYHAND_BASH_TIMEOUT_S": "bash_timeout_s",
         "MYHAND_REQUEST_TIMEOUT_S": "request_timeout_s",
+        "MYHAND_STALL_TIMEOUT_S": "stall_timeout_s",
         "MYHAND_MAX_RETRIES": "max_retries",
         "MYHAND_RETRY_BASE_S": "retry_base_s",
         "MYHAND_MAX_TURNS": "max_turns",
@@ -126,6 +128,7 @@ def load_config(
         api_key_env=api_key_env,
         bash_timeout_s=_number(data.get("bash_timeout_s", 120), "bash_timeout_s", integer=True),
         request_timeout_s=_number(data.get("request_timeout_s", 120.0), "request_timeout_s"),
+        stall_timeout_s=_number(data.get("stall_timeout_s", 30.0), "stall_timeout_s"),
         max_retries=_number(data.get("max_retries", 2), "max_retries", integer=True),
         retry_base_s=_number(data.get("retry_base_s", 1.0), "retry_base_s"),
         max_turns=_number(data.get("max_turns", 20), "max_turns", integer=True),

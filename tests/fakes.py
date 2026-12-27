@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
@@ -22,6 +24,15 @@ class SseResponse:
         return text.encode("utf-8")
 
 
+class SlowSseResponse:
+    """Scripted SSE chunks that stall after the first chunk or hold until the client leaves."""
+
+    def __init__(self, chunks: list[str], *, stall_s: float = 0.0, hold: bool = False) -> None:
+        self.chunks = chunks
+        self.stall_s = stall_s
+        self.hold = hold
+
+
 class FakeModelServer:
     """Serves queued chat-completion responses without touching any real API."""
 
@@ -32,6 +43,7 @@ class FakeModelServer:
         self.on_request: Callable[[int, dict[str, Any]], None] | None = None
         self.status_for_request: Callable[[int, dict[str, Any]], int] | None = None
         self.rejection_body = "scripted API rejection"
+        self.stop_hold = threading.Event()
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -49,6 +61,25 @@ class FakeModelServer:
                     self.send_response(forced)
                 elif outer.responses:
                     response = outer.responses.pop(0)
+                    if isinstance(response, SlowSseResponse):
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.end_headers()
+                        for index, chunk in enumerate(response.chunks):
+                            self.wfile.write(f"data: {chunk}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                            if response.stall_s and index == 0:
+                                time.sleep(response.stall_s)
+                        if response.hold:
+                            self.connection.settimeout(0.2)
+                            while not outer.stop_hold.is_set():
+                                try:
+                                    if not self.connection.recv(1):
+                                        break
+                                except socket.timeout:
+                                    continue
+                        return
                     if isinstance(response, SseResponse):
                         body = response.body()
                         content_type = "text/event-stream"
@@ -74,6 +105,7 @@ class FakeModelServer:
         self._thread.start()
 
     def close(self) -> None:
+        self.stop_hold.set()
         self._httpd.shutdown()
         self._httpd.server_close()
         self._thread.join(timeout=2)

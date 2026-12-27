@@ -67,3 +67,15 @@ def test_local_endpoint_needs_no_key(tmp_path):
 
     assert cfg.api_key == ""
     assert cfg.request_timeout_s == 120.0
+    assert cfg.stall_timeout_s == 30.0
+
+
+def test_stall_timeout_env_and_cli_override(tmp_path):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"base_url": "http://127.0.0.1:8000", "stall_timeout_s": 12.5}), encoding="utf-8"
+    )
+
+    assert load_config(cfg_path, environ={}).stall_timeout_s == 12.5
+    assert load_config(cfg_path, environ={"MYHAND_STALL_TIMEOUT_S": "5"}).stall_timeout_s == 5.0
+    assert load_config(cfg_path, {"stall_timeout_s": 2.5}, environ={}).stall_timeout_s == 2.5

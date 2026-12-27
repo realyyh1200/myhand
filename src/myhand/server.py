@@ -88,6 +88,7 @@ class Hub:
             cfg.model,
             api_key=cfg.api_key,
             timeout_s=cfg.request_timeout_s,
+            stall_s=cfg.stall_timeout_s,
             max_retries=cfg.max_retries,
             retry_base_s=cfg.retry_base_s,
         )

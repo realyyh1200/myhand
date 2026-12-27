@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from typing import Any, Callable, Iterable, Iterator
 
 
@@ -18,6 +21,10 @@ class ModelError(Exception):
         self.status = status
         self.retryable = retryable
         self.body = body[:2000]
+
+
+class StreamCancelled(ModelError):
+    """The caller cancelled an in-flight model request; never retry it."""
 
 
 def iter_sse(lines: Iterable[bytes]) -> Iterator[str]:
@@ -44,6 +51,7 @@ class Provider:
         tools: list[dict[str, Any]],
         *,
         listener: Callable[[str, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -58,6 +66,7 @@ class ChatCompletionsProvider(Provider):
         *,
         api_key: str = "",
         timeout_s: float = 60.0,
+        stall_s: float = 30.0,
         max_retries: int = 2,
         retry_base_s: float = 1.0,
     ) -> None:
@@ -65,6 +74,7 @@ class ChatCompletionsProvider(Provider):
         self.model = model
         self.api_key = api_key
         self.timeout_s = timeout_s
+        self.stall_s = stall_s
         self.max_retries = max_retries
         self.retry_base_s = retry_base_s
 
@@ -179,6 +189,91 @@ class ChatCompletionsProvider(Provider):
             "usage": usage,
         }
 
+    def _raise_if_cancelled(self, guard: dict[str, Any]) -> None:
+        cancel = guard["cancel"]
+        if guard["reason"] == "cancelled" or (cancel and cancel()):
+            raise StreamCancelled("model request cancelled")
+
+    def _check_guard(self, guard: dict[str, Any]) -> None:
+        self._raise_if_cancelled(guard)
+        if guard["reason"] == "stalled":
+            raise ModelError(f"model stream stalled after {self.stall_s:g}s", retryable=True)
+
+    @staticmethod
+    def _abort_response(resp: Any) -> None:
+        """Close the underlying socket without taking BufferedReader's lock (Windows-safe)."""
+        raw = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+        if raw is None:
+            resp.close()
+            return
+        if not hasattr(raw, "cipher"):
+            try:
+                raw.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        try:
+            raw.close()
+        except OSError:
+            pass
+
+    @contextmanager
+    def _watchdog(self, resp: Any, guard: dict[str, Any]) -> Iterator[None]:
+        """Abort the socket from another thread to unblock a stalled or cancelled read."""
+        stop = threading.Event()
+
+        def run() -> None:
+            while not stop.wait(0.05):
+                if guard["cancel"] and guard["cancel"]():
+                    guard["reason"] = "cancelled"
+                    self._abort_response(resp)
+                    return
+                if self.stall_s > 0 and time.monotonic() - guard["last"] > self.stall_s:
+                    guard["reason"] = "stalled"
+                    self._abort_response(resp)
+                    return
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=1)
+
+    def _iter_lines(self, resp: Any, guard: dict[str, Any]) -> Iterator[bytes]:
+        while True:
+            self._check_guard(guard)
+            try:
+                line = resp.readline()
+            except (OSError, ValueError, AttributeError, http.client.HTTPException):
+                self._check_guard(guard)
+                raise
+            if not line:
+                self._check_guard(guard)
+                break
+            guard["last"] = time.monotonic()
+            yield line
+
+    def _read_all(self, resp: Any, guard: dict[str, Any]) -> bytes:
+        try:
+            raw = resp.read()
+        except (OSError, ValueError, http.client.HTTPException):
+            self._check_guard(guard)
+            raise
+        self._check_guard(guard)
+        guard["last"] = time.monotonic()
+        return raw
+
+    def _wait_backoff(self, delay: float, cancel_check: Callable[[], bool] | None) -> None:
+        deadline = time.monotonic() + delay
+        while True:
+            if cancel_check and cancel_check():
+                raise StreamCancelled("model request cancelled")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.05, remaining))
+
     def send(
         self,
         system: str,
@@ -186,6 +281,7 @@ class ChatCompletionsProvider(Provider):
         tools: list[dict[str, Any]],
         *,
         listener: Callable[[str, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         messages = [{"role": "system", "content": system}]
         messages.extend(self._to_message(item) for item in items)
@@ -203,12 +299,19 @@ class ChatCompletionsProvider(Provider):
             method="POST",
         )
         for attempt in range(self.max_retries + 1):
+            if cancel_check and cancel_check():
+                raise StreamCancelled("model request cancelled")
+            guard: dict[str, Any] = {"last": time.monotonic(), "reason": None, "cancel": cancel_check}
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                    if "text/event-stream" in resp.headers.get("Content-Type", ""):
-                        return self._digest_stream(resp, listener)
-                    return self._digest_json(resp.read(), listener)
+                    with self._watchdog(resp, guard):
+                        if "text/event-stream" in resp.headers.get("Content-Type", ""):
+                            return self._digest_stream(self._iter_lines(resp, guard), listener)
+                        return self._digest_json(self._read_all(resp, guard), listener)
+            except StreamCancelled:
+                raise
             except urllib.error.HTTPError as exc:
+                self._raise_if_cancelled(guard)
                 try:
                     body = exc.read().decode("utf-8", errors="replace")
                 except (OSError, http.client.HTTPException):
@@ -219,11 +322,14 @@ class ChatCompletionsProvider(Provider):
                     retryable=self._is_retryable_status(exc.code),
                     body=body,
                 )
-            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, AttributeError,
+                    http.client.HTTPException) as exc:
+                self._raise_if_cancelled(guard)
                 error = ModelError(f"model request failed: {exc}", retryable=True)
             except ModelError as exc:
+                self._raise_if_cancelled(guard)
                 error = exc
             if not error.retryable or attempt >= self.max_retries:
                 raise error from None
-            time.sleep(self.retry_base_s * (2 ** attempt))
+            self._wait_backoff(self.retry_base_s * (2 ** attempt), cancel_check)
         raise ModelError("retries exhausted")
