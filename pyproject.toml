@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "myhand"
+dynamic = ["version"]
+description = "A learning project for building a minimal coding agent"
+requires-python = ">=3.13"
+# Runtime code lives in src/myhand/runtime and stays stdlib-only,
+# so third-party dependencies belong only to the human-facing layer.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyflakes>=3"]
+
+[project.scripts]
+myhand = "myhand.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "myhand.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+myhand = ["prompt.md"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]

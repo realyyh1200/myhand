@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MyHand · 学习版控制台</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">MyHand <span>学习版</span></div>
+    <div class="session-bar">
+      <label for="session">会话</label>
+      <select id="session"></select>
+      <button id="new-session" class="secondary" type="button">新建会话</button>
+      <span id="status" class="badge">就绪</span>
+    </div>
+  </header>
+
+  <main id="messages" aria-live="polite"></main>
+  <section id="live" class="live" aria-live="polite"></section>
+
+  <footer>
+    <div class="composer">
+      <textarea id="prompt" rows="3" placeholder="输入任务，例如：列出当前目录文件"></textarea>
+      <div class="composer-actions">
+        <button id="send" type="button">发送</button>
+        <button id="interrupt" class="danger" type="button" disabled>停止</button>
+      </div>
+    </div>
+    <div class="controls">
+      <input id="steer" type="text" placeholder="运行中插话（下一轮生效）">
+      <button id="steer-send" class="secondary" type="button">插话</button>
+      <span class="spacer"></span>
+      <label for="turn">回退到轮次</label>
+      <input id="turn" type="number" min="1" value="1" class="small">
+      <button id="rewind" class="secondary" type="button" title="仅回退对话，不恢复文件">仅对话回退</button>
+    </div>
+    <div id="meter" class="meter">turn 0 · ~0 tokens · 0.0s</div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

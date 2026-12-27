@@ -1,0 +1,12 @@
+{
+  "base_url": "https://api.deepseek.com",
+  "model": "deepseek-flash",
+  "api_key_env": "MYHAND_API_KEY",
+  "bash_timeout_s": 120,
+  "request_timeout_s": 120,
+  "max_retries": 2,
+  "retry_base_s": 1.0,
+  "max_turns": 20,
+  "output_max_chars": 40000,
+  "pricing": {}
+}
