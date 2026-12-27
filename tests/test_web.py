@@ -65,8 +65,12 @@ def test_token_required_and_static_files(web_server):
     status, page = request(base, token, "/")
     assert status == 200
     assert "MyHand" in page and "/app.js" in page
-    assert "EventSource" in request(base, token, "/app.js")[1]
-    assert "text/event-stream" not in request(base, token, "/style.css")[1]
+    # <link>/<script> cannot carry the token, so static assets must load without it.
+    assert "EventSource" in urllib.request.urlopen(f"{base}/app.js", timeout=5).read().decode("utf-8")
+    assert "text/event-stream" not in urllib.request.urlopen(f"{base}/style.css", timeout=5).read().decode("utf-8")
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(f"{base}/api/sessions", timeout=5)
+    assert exc.value.code == 403
 
 
 def test_send_streams_events_and_state(web_server):

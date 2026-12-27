@@ -30,38 +30,106 @@ function el(tag, cls, text) {
   return node;
 }
 
-function scrollBottom() {
+function scrollBottom(force = false) {
   const box = $('messages');
-  box.scrollTop = box.scrollHeight;
+  if (force || box.scrollHeight - box.scrollTop - box.clientHeight < 140) {
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function removeEmptyState() {
+  const empty = $('messages').querySelector('.empty-state');
+  if (empty) empty.remove();
+}
+
+function showEmptyState() {
+  const box = $('messages');
+  box.textContent = '';
+  const wrap = el('div', 'empty-state');
+  wrap.appendChild(el('div', 'empty-mark', 'M'));
+  wrap.appendChild(el('h1', '', '给 MyHand 一个任务'));
+  wrap.appendChild(el('p', '', '它只有一个 bash 工具，会自己读写上下文，并把每一步显示在这里。'));
+  const suggestions = el('div', 'suggestions');
+  for (const text of ['列出当前目录文件', '查看 git status', '解释一下项目结构']) {
+    const btn = el('button', 'suggestion', text);
+    btn.type = 'button';
+    btn.onclick = () => { $('prompt').value = text; $('prompt').focus(); };
+    suggestions.appendChild(btn);
+  }
+  wrap.appendChild(suggestions);
+  box.appendChild(wrap);
 }
 
 function addNotice(text) {
+  removeEmptyState();
   $('messages').appendChild(el('div', 'msg notice', text));
   scrollBottom();
 }
 
 function setRunning(value) {
   running = value;
-  $('status').textContent = value ? '运行中' : '就绪';
-  $('status').classList.toggle('running', value);
+  const badge = $('status');
+  badge.querySelector('.label').textContent = value ? '运行中' : '就绪';
+  badge.classList.toggle('running', value);
   $('send').disabled = value;
   $('interrupt').disabled = !value;
 }
 
 function clearLive() {
   $('live').textContent = '';
+  $('live-panel').classList.remove('active');
+}
+
+function showLive() {
+  $('live-panel').classList.add('active');
+}
+
+function toolCommands(items) {
+  const commands = {};
+  for (const item of items) {
+    for (const call of item.tool_calls || []) {
+      if (!call.id) continue;
+      try {
+        const args = call.function && call.function.arguments
+          ? JSON.parse(call.function.arguments)
+          : {};
+        commands[call.id] = args.command || '';
+      } catch (_err) {
+        commands[call.id] = '';
+      }
+    }
+  }
+  return commands;
+}
+
+function renderMeter(meta) {
+  const parts = [
+    `turn ${meta.turn || 0}`,
+    `~${meta.input_tokens || 0} in / ${meta.output_tokens || 0} out`,
+  ];
+  if (meta.cost_usd) parts.push(`$${Number(meta.cost_usd).toFixed(2)}`);
+  parts.push(`${Number(meta.elapsed_s || 0).toFixed(1)}s`);
+  parts.push(`edits ${meta.transcript_edits || 0}`);
+  $('meter').textContent = '';
+  for (const part of parts) {
+    $('meter').appendChild(el('span', '', part));
+  }
 }
 
 function renderState(state) {
   const container = $('messages');
   container.textContent = '';
-  for (const item of state.items || []) {
+  const items = state.items || [];
+  if (!items.length) showEmptyState();
+
+  const commands = toolCommands(items);
+  for (const item of items) {
     const role = item.role || 'unknown';
     const content = item.content == null ? '' : String(item.content);
     if (role === 'user' || role === 'assistant') {
       const box = el('div', `msg ${role}`);
       box.appendChild(el('div', 'role', role === 'user' ? '你' : '模型'));
-      box.appendChild(el('div', '', content));
+      box.appendChild(el('div', 'body', content));
       if (item.tool_calls && item.tool_calls.length) {
         const details = el('details');
         details.appendChild(el('summary', '', `工具调用 (${item.tool_calls.length})`));
@@ -71,24 +139,24 @@ function renderState(state) {
       container.appendChild(box);
     } else if (role === 'tool') {
       const details = el('details', 'msg tool');
-      details.appendChild(el('summary', '', '工具输出'));
+      const cmd = commands[item.tool_call_id];
+      details.appendChild(el('summary', '', cmd ? `$ ${cmd}` : '工具输出'));
       details.appendChild(el('pre', '', content));
       container.appendChild(details);
     } else if (role === 'harness') {
       container.appendChild(el('div', 'msg harness', content));
     }
   }
+
   const meta = state.meta || {};
-  const cost = meta.cost_usd ? `$${Number(meta.cost_usd).toFixed(2)} · ` : '';
-  $('meter').textContent =
-    `turn ${meta.turn || 0} · ~${meta.input_tokens || 0} in / ${meta.output_tokens || 0} out · ` +
-    `${cost}${Number(meta.elapsed_s || 0).toFixed(1)}s · edits ${meta.transcript_edits || 0}`;
+  renderMeter(meta);
   const turnInput = $('turn');
   if (!turnInput.value || Number(turnInput.value) > (meta.turn || 1)) {
     turnInput.value = String(Math.max(1, meta.turn || 1));
   }
   setRunning(Boolean(state.running));
-  scrollBottom();
+  if (items.length) scrollBottom(true);
+  else container.scrollTop = 0;
 }
 
 function handleEvent(event) {
@@ -100,9 +168,11 @@ function handleEvent(event) {
   } else if (type === 'state') {
     renderState(data);
   } else if (type === 'text') {
+    showLive();
     $('live').textContent += data.delta || '';
     scrollBottom();
   } else if (type === 'tool_start') {
+    showLive();
     $('live').textContent += `\n$ ${data.command}\n`;
     scrollBottom();
   } else if (type === 'turn') {
@@ -147,11 +217,12 @@ async function refreshSessions(preferred) {
   }
 }
 
-$('send').onclick = async () => {
+async function submitTask() {
   const text = $('prompt').value.trim();
   if (!text || running) return;
   $('prompt').value = '';
   clearLive();
+  removeEmptyState();
   setRunning(true);
   try {
     await api('/api/send', 'POST', { session: sessionId, text });
@@ -159,7 +230,16 @@ $('send').onclick = async () => {
     setRunning(false);
     addNotice(`发送失败：${err.message}`);
   }
-};
+}
+
+$('send').onclick = submitTask;
+
+$('prompt').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    submitTask();
+  }
+});
 
 $('interrupt').onclick = async () => {
   try {
@@ -202,5 +282,22 @@ $('new-session').onclick = async () => {
 };
 
 $('session').onchange = (e) => connect(e.target.value);
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $('theme-toggle').textContent = theme === 'dark' ? '☀' : '☾';
+  try { localStorage.setItem('myhand-theme', theme); } catch (_err) { /* ignore */ }
+}
+
+$('theme-toggle').onclick = () => {
+  const current = document.documentElement.dataset.theme || 'dark';
+  applyTheme(current === 'dark' ? 'light' : 'dark');
+};
+
+try {
+  applyTheme(localStorage.getItem('myhand-theme') || 'dark');
+} catch (_err) {
+  applyTheme('dark');
+}
 
 refreshSessions().catch((err) => addNotice(`连接失败：${err.message}`));

@@ -26,6 +26,8 @@ STATIC_FILES = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 MAX_BODY = 1024 * 1024
+# <link>/<script> tags cannot carry the URL token; these assets hold no session data.
+PUBLIC_STATIC = {"/app.js", "/style.css"}
 
 
 class Session:
@@ -220,9 +222,9 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                 session.unsubscribe(sub)
 
         def do_GET(self) -> None:
-            if not self._authorized():
-                return
             path = urlparse(self.path).path
+            if path not in PUBLIC_STATIC and not self._authorized():
+                return
             query = self._query()
             try:
                 if path == "/events":
