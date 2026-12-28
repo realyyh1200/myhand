@@ -129,7 +129,9 @@ function renderState(state) {
     if (role === 'user' || role === 'assistant') {
       const box = el('div', `msg ${role}`);
       box.appendChild(el('div', 'role', role === 'user' ? '你' : '模型'));
-      box.appendChild(el('div', 'body', content));
+      const body = el('div', 'body md');
+      body.innerHTML = MyHandMarkdown.renderMarkdown(content);
+      box.appendChild(body);
       if (item.tool_calls && item.tool_calls.length) {
         const details = el('details');
         details.appendChild(el('summary', '', `工具调用 (${item.tool_calls.length})`));

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 import threading
+import tomllib
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from fakes import FakeModelServer, text_response, tool_call_response
 from myhand.config import load_config
-from myhand.server import make_server
+from myhand.server import WEB_DIR, make_server
 
 
 @pytest.fixture
@@ -56,6 +58,16 @@ def read_event(resp) -> dict[str, Any] | None:
             return json.loads(line[6:])
 
 
+def test_web_assets_live_inside_package():
+    assert (WEB_DIR / "index.html").is_file()
+    assert (WEB_DIR / "app.js").is_file()
+    assert (WEB_DIR / "style.css").is_file()
+    assert (WEB_DIR / "markdown.js").is_file()
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    assert "web/*" in data["tool"]["setuptools"]["package-data"]["myhand"]
+
+
 def test_token_required_and_static_files(web_server):
     model, token, base = web_server
     with pytest.raises(urllib.error.HTTPError) as exc:
@@ -67,6 +79,7 @@ def test_token_required_and_static_files(web_server):
     assert "MyHand" in page and "/app.js" in page
     # <link>/<script> cannot carry the token, so static assets must load without it.
     assert "EventSource" in urllib.request.urlopen(f"{base}/app.js", timeout=5).read().decode("utf-8")
+    assert "renderMarkdown" in urllib.request.urlopen(f"{base}/markdown.js", timeout=5).read().decode("utf-8")
     assert "text/event-stream" not in urllib.request.urlopen(f"{base}/style.css", timeout=5).read().decode("utf-8")
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(f"{base}/api/sessions", timeout=5)

@@ -24,7 +24,7 @@ version = { attr = "myhand.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-myhand = ["prompt.md"]
+myhand = ["prompt.md", "web/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

@@ -19,16 +19,17 @@ from .control import Controller
 from .runtime.agent import Agent
 from .runtime.providers import Provider, get_provider
 
-WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+WEB_DIR = Path(__file__).resolve().parent / "web"
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/markdown.js": ("markdown.js", "application/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 MAX_BODY = 1024 * 1024
 # <link>/<script> tags cannot carry the URL token; these assets hold no session data.
-PUBLIC_STATIC = {"/app.js", "/style.css"}
+PUBLIC_STATIC = {"/app.js", "/markdown.js", "/style.css"}
 SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 

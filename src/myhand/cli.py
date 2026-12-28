@@ -9,8 +9,71 @@ from pathlib import Path
 from typing import Any
 
 from .config import ConfigError, load_config
+from .control import Controller
 from .runtime.agent import Agent
 from .runtime.providers import ModelError, get_provider
+
+REPL_HELP = "命令：/steer <文字> 插话 · /interrupt 停止 · /rewind <轮次> 仅对话回退 · /help 帮助 · /exit 退出"
+
+
+def _read_line() -> str | None:
+    sys.stderr.write("myhand> ")
+    sys.stderr.flush()
+    try:
+        line = sys.stdin.readline()
+    except KeyboardInterrupt:
+        sys.stderr.write("\n")
+        return None
+    return line if line else None
+
+
+def _run_interactive(controller: Controller) -> int:
+    print("MyHand 交互模式 · " + REPL_HELP, file=sys.stderr, flush=True)
+    while True:
+        raw = _read_line()
+        if raw is None:
+            print(file=sys.stderr)
+            return 0
+        line = raw.strip()
+        if not line:
+            continue
+        if line in {"/exit", "/quit"}:
+            return 0
+        if line == "/help":
+            print(REPL_HELP, file=sys.stderr, flush=True)
+            continue
+        if line.startswith("/steer "):
+            controller.steer(line[len("/steer "):])
+            print("已排队插话", file=sys.stderr, flush=True)
+            continue
+        if line == "/interrupt":
+            controller.interrupt()
+            continue
+        if line.startswith("/rewind "):
+            try:
+                removed = controller.rewind(int(line[len("/rewind "):].strip()))
+                print(f"已仅对话回退，移除 {removed} 项（文件未恢复）", file=sys.stderr, flush=True)
+            except (ValueError, RuntimeError) as exc:
+                print(f"回退失败：{exc}", file=sys.stderr, flush=True)
+            continue
+
+        controller.last_error = None
+        thread = controller.send_async(line)
+        try:
+            while thread.is_alive():
+                thread.join(timeout=0.1)
+        except KeyboardInterrupt:
+            controller.interrupt()
+            while thread.is_alive():
+                thread.join(timeout=0.1)
+        if controller.last_error is not None:
+            print(f"run error: {controller.last_error}", file=sys.stderr, flush=True)
+            continue
+        status, reply = controller.last_result or ("error", "no result")
+        if status == "done":
+            print(reply)
+        else:
+            print(f"stopped ({status})", file=sys.stderr, flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
         pricing=cfg.pricing or None,
         observer=observer,
     )
-    prompt = args.prompt if args.prompt is not None else input("task> ").strip()
+    if args.prompt is None:
+        return _run_interactive(Controller(agent))
+    prompt = args.prompt.strip()
     if not prompt:
         print("empty task", file=sys.stderr)
         return 2

@@ -279,6 +279,44 @@ input:focus, textarea:focus, select:focus {
 .msg .body { color: var(--text); }
 .msg.assistant .body:empty { display: none; }
 
+.msg .md > :first-child { margin-top: 0; }
+.msg .md > :last-child { margin-bottom: 0; }
+.msg .md p { margin: 0 0 8px; }
+.msg .md h1, .msg .md h2, .msg .md h3, .msg .md h4 { margin: 12px 0 6px; line-height: 1.35; }
+.msg .md h1 { font-size: 19px; }
+.msg .md h2 { font-size: 17px; }
+.msg .md h3 { font-size: 15px; }
+.msg .md ul, .msg .md ol { margin: 6px 0; padding-left: 22px; }
+.msg .md li { margin: 2px 0; }
+.msg .md blockquote {
+  margin: 8px 0;
+  padding: 3px 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-soft);
+  background: var(--surface-2);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.msg .md hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+.msg .md a { color: var(--accent); text-decoration: none; }
+.msg .md a:hover { text-decoration: underline; }
+.msg .md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  font: 12px/1.5 var(--mono);
+}
+.msg .md pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  overflow: auto;
+}
+.msg .md pre code { padding: 0; background: transparent; }
+.msg .md strong { font-weight: 700; }
+.msg .md del { color: var(--muted); }
+
 .msg details { margin-top: 9px; }
 .msg summary {
   cursor: pointer;
