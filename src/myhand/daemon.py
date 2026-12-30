@@ -31,18 +31,28 @@ def state_path() -> Path:
 
 def build_id() -> str:
     """Fingerprint package files so a code upgrade replaces the running daemon."""
-    root = Path(__file__).resolve().parent
     digest = hashlib.sha256()
-    for folder in (root, root / "web"):
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.iterdir()):
-            if path.is_file() and path.suffix in {".py", ".js", ".css", ".html", ".md"}:
-                digest.update(path.name.encode("utf-8"))
-                try:
-                    digest.update(path.read_bytes())
-                except OSError:
-                    pass
+    if getattr(sys, "frozen", False):
+        # In a PyInstaller bundle the .py files live inside the PYZ archive; the
+        # executable and packaged web assets are the only readable fingerprint.
+        digest.update(b"frozen:" + __version__.encode("utf-8"))
+        try:
+            stat = Path(sys.executable).stat()
+            digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode("ascii"))
+        except OSError:
+            digest.update(sys.executable.encode("utf-8"))
+    else:
+        root = Path(__file__).resolve().parent
+        for folder in (root, root / "web"):
+            if not folder.is_dir():
+                continue
+            for path in sorted(folder.iterdir()):
+                if path.is_file() and path.suffix in {".py", ".js", ".css", ".html", ".md"}:
+                    digest.update(path.name.encode("utf-8"))
+                    try:
+                        digest.update(path.read_bytes())
+                    except OSError:
+                        pass
     return digest.hexdigest()[:12]
 
 
@@ -158,7 +168,10 @@ def ensure(cwd: Path, cfg: Config, *, idle_s: float = DEFAULT_IDLE_S) -> dict[st
     env = os.environ.copy()
     env["MYHAND_WEB_IDLE_S"] = str(idle_s)
     log = _rotate_log()
-    cmd = [sys.executable, "-m", "myhand", "web", "--daemon", "--port", "0", "--no-open"]
+    cmd = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        cmd += ["-m", "myhand"]
+    cmd += ["web", "--daemon", "--port", "0", "--no-open"]
     with log.open("ab") as fh:
         subprocess.Popen(
             cmd,

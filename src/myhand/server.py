@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import __version__, attachments, export, hooks, html_preview, questions, suggestions, trust, usercommands, workbench, workbench_state
+from . import __version__, attachments, config_api, export, hooks, html_preview, questions, suggestions, trust, usercommands, workbench, workbench_state
 from .config import Config
 from .control import Controller
 from .runtime.agent import Agent
@@ -46,9 +46,32 @@ STATIC_FILES = {
 MAX_BODY = 1024 * 1024
 MAX_IMAGE_BODY = 12 * 1024 * 1024
 # <link>/<script> tags cannot carry the URL token; these assets hold no session data.
-PUBLIC_STATIC = {p for p in STATIC_FILES if p not in ("/", "/index.html")}
+PUBLIC_STATIC = {p for p in STATIC_FILES if p not in ("/", "/index.html")} | {"/api/workbench/bootstrap.js"}
 SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 EXT_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+CONTEXT_END = "\n</context>\n\n"
+
+
+def display_items(items: list[dict[str, Any]], context_prefix: str = "") -> list[dict[str, Any]]:
+    """Hide the injected context block from the human UI without changing the model transcript."""
+    if not items:
+        return items
+    first = items[0]
+    content = first.get("content")
+    if first.get("role") != "user" or not isinstance(content, str):
+        return items
+    visible = content
+    if context_prefix and visible.startswith(context_prefix):
+        visible = visible[len(context_prefix):]
+    elif visible.startswith("<context>\n<environment>\n"):
+        end = visible.find(CONTEXT_END)
+        if end >= 0:
+            visible = visible[end + len(CONTEXT_END):]
+    if visible == content:
+        return items
+    shown = dict(first)
+    shown["content"] = visible
+    return [shown, *items[1:]]
 
 
 class Session:
@@ -89,7 +112,7 @@ class Session:
             "id": self.id,
             "running": self.controller.running,
             "meta": dict(agent.meta),
-            "items": agent.items,
+            "items": display_items(agent.items, agent.context_prefix),
             "transcript_path": str(agent.transcript_path),
         }
 
@@ -122,6 +145,29 @@ class Hub:
             if session.controller is not None:
                 session.controller.set_max_cost_usd(limit)
         return limit
+
+    def reload_config(self, cfg: Config) -> None:
+        """Apply GUI-saved configuration to new and currently idle sessions."""
+        if any(s.controller is not None and s.controller.running for s in self.sessions.values()):
+            raise RuntimeError("stop the running task before changing model configuration")
+        self.config = cfg
+        for session in self.sessions.values():
+            if session.controller is None:
+                continue
+            agent = session.controller.agent
+            agent.provider = self._provider()
+            agent.max_turns = cfg.max_turns
+            agent.max_cost_usd = cfg.max_cost_usd
+            agent.default_timeout_s = cfg.bash_timeout_s
+            agent.output_max_chars = cfg.output_max_chars
+            agent.pricing = cfg.pricing or None
+            agent.api_key_env = cfg.api_key_env
+            agent.progress_updates = cfg.progress_updates
+            agent.context_window = cfg.context_window
+            agent.compaction = dict(cfg.compaction or {})
+            agent.cache_keepalive_s = cfg.cache_keepalive_s
+            agent.cache_keepalive_max = cfg.cache_keepalive_max
+            agent.provider_name = cfg.provider
 
     def _provider(self) -> Provider:
         cfg = self.config
@@ -419,6 +465,8 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                     )
                 elif path == "/api/state":
                     self._json(200, hub.get((query.get("session") or [None])[0]).state())
+                elif path == "/api/config":
+                    self._json(200, config_api.overview(hub.config))
                 elif path == "/api/model":
                     session = hub.get((query.get("session") or [None])[0])
                     assert session.controller is not None
@@ -593,6 +641,17 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                 elif path == "/api/steer":
                     hub.steer(str(body.get("session")), str(body.get("text") or ""))
                     self._json(200, {"ok": True})
+                elif path == "/api/config":
+                    settings, cfg = config_api.validate_merged(body)
+                    try:
+                        hub.reload_config(cfg)
+                    except RuntimeError as exc:
+                        raise workbench.WorkbenchError(409, str(exc)) from None
+                    config_api.commit(settings, cfg)
+                    self._json(200, config_api.overview(hub.config))
+                elif path == "/api/config/check":
+                    _settings, cfg = config_api.validate_merged(body) if body else (None, hub.config)
+                    self._json(200, config_api.check(cfg))
                 elif path == "/api/model":
                     model = body.get("model")
                     provider = body.get("provider")

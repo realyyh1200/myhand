@@ -30,7 +30,7 @@
       (items || []).forEach((item, index) => {
         if (item.role === 'user' && item.content) {
           const node = this.container.querySelector(`.msg[data-index="${index}"]`);
-          if (node) this.anchors.push({ index, text: String(item.content).slice(0, 40), node });
+          if (node) this.anchors.push({ index, text: window.myhandDisplayContent(item.content).slice(0, 40), node });
         }
       });
       if (!atBottom && this.following) this.following = false;

@@ -282,7 +282,122 @@
         this.activityBtn.classList.add('unseen');
       }
     }
+    openSetupWizard(data, onDone) {
+      this.overlayLocked = !data.ready;
+      this.openOverlay('欢迎使用 MyHand · 模型配置', (body) => {
+        const form = this.renderConfigForm(body, data, { wizard: true, onDone });
+        if (this.overlayLocked) {
+          const head = this.overlay.querySelector('.wb-dialog-head');
+          const close = head && head.querySelector('button');
+          if (close) close.remove();
+          this.overlay.onmousedown = null;
+        }
+        form.status.textContent = '请选择或填写模型服务，测试连接后保存即可开始使用。';
+      }, true);
+    }
+    renderConfigForm(body, data, opts = {}) {
+      const row = (label, input) => {
+        const r = el('div', 'wb-set-row');
+        r.appendChild(el('span', '', label));
+        r.appendChild(input);
+        return r;
+      };
+      const input = (type, value, placeholder) => {
+        const n = document.createElement('input');
+        n.type = type; n.value = value == null ? '' : String(value);
+        if (placeholder) n.placeholder = placeholder;
+        return n;
+      };
+      const state = {
+        provider: data.provider || 'chat',
+        base_url: data.base_url || '',
+        model: data.model || '',
+      };
+      const presets = el('div', 'wb-setup-presets');
+      const presetBtns = [];
+      for (const p of data.presets || []) {
+        const b = el('button', 'wb-menu-item', p.name); b.type = 'button';
+        b.onclick = () => {
+          state.provider = p.provider; state.base_url = p.base_url; state.model = p.model;
+          prov.value = p.provider; base.value = p.base_url; model.value = p.model;
+          for (const x of presetBtns) x.classList.toggle('active', x === b);
+        };
+        presetBtns.push(b); presets.appendChild(b);
+      }
+      body.appendChild(el('p', 'wb-muted', '选择服务商，或填写任意 OpenAI 兼容 / Anthropic 接口地址：'));
+      body.appendChild(presets);
+      const prov = document.createElement('select');
+      for (const [value, label] of [['chat', 'OpenAI 兼容 (chat)'], ['anthropic', 'Anthropic']]) {
+        const o = el('option', '', label); o.value = value; prov.appendChild(o);
+      }
+      prov.value = state.provider;
+      prov.onchange = () => { state.provider = prov.value; };
+      const base = input('text', state.base_url, 'https://api.deepseek.com');
+      base.oninput = () => { state.base_url = base.value.trim(); };
+      const model = input('text', state.model, 'deepseek-chat');
+      model.oninput = () => { state.model = model.value.trim(); };
+      const key = input('password', '', data.api_key_set ? '已配置，留空保持不变' : '输入 API key（本地服务可留空）');
+      key.autocomplete = 'new-password';
+      const keyTools = el('div', 'wb-setup-keytools');
+      const toggle = el('button', 'btn btn-ghost', '显示/隐藏'); toggle.type = 'button';
+      toggle.onclick = () => { key.type = key.type === 'password' ? 'text' : 'password'; };
+      keyTools.appendChild(toggle);
+      const clear = el('button', 'btn btn-ghost', '清除已保存密钥'); clear.type = 'button';
+      clear.style.display = data.api_key_set ? '' : 'none';
+      clear.onclick = () => { key.value = ''; key.placeholder = '点击保存以清除密钥'; pendingClear = true; };
+      let pendingClear = false;
+      keyTools.appendChild(clear);
+      body.appendChild(row('接口协议', prov));
+      body.appendChild(row('API 地址', base));
+      body.appendChild(row('模型名称', model));
+      body.appendChild(row('API 密钥', key));
+      body.appendChild(keyTools);
+      const status = el('div', 'wb-muted wb-setup-status');
+      body.appendChild(status);
+      const actions = el('div', 'wb-setup-actions');
+      const test = el('button', 'btn btn-subtle', '测试连接'); test.type = 'button';
+      test.onclick = async () => {
+        status.textContent = '正在测试连接…';
+        try {
+          const payload = { provider: prov.value, base_url: base.value.trim(), model: model.value.trim() };
+          if (key.value.trim()) payload.api_key = key.value.trim();
+          const res = await this.api('/api/config/check', 'POST', payload);
+          status.textContent = res.message;
+        } catch (err) { status.textContent = `测试失败：${err.message}`; }
+      };
+      const save = el('button', 'btn btn-primary', '保存配置'); save.type = 'button';
+      save.onclick = async () => {
+        status.textContent = '正在保存…';
+        const payload = { provider: prov.value, base_url: base.value.trim(), model: model.value.trim() };
+        if (key.value.trim()) payload.api_key = key.value.trim();
+        else if (pendingClear) payload.api_key = '';
+        try {
+          const next = await this.api('/api/config', 'POST', payload);
+          this.overlayLocked = false;
+          this.closeOverlay();
+          this.toast('模型配置已保存');
+          if (opts.onDone) opts.onDone(next);
+          else if (this.fill) this.fill().catch((err) => this.toast(err.message));
+        } catch (err) { status.textContent = `保存失败：${err.message}`; }
+      };
+      actions.appendChild(test); actions.appendChild(save);
+      body.appendChild(actions);
+      const prereq = data.prerequisites || {};
+      if (!prereq.bash || !prereq.git) {
+        const note = el('div', 'wb-setup-warn');
+        note.appendChild(el('strong', '', '运行命令需要 Git for Windows'));
+        note.appendChild(el('p', '', '模型通过 bash 执行命令；未检测到 Git Bash 时请先安装：'));
+        const code = el('code', '', prereq.install_git_hint || 'winget install --id Git.Git -e');
+        note.appendChild(code);
+        body.appendChild(note);
+      }
+      if (opts.wizard) {
+        body.appendChild(el('p', 'wb-muted', `配置保存在 ${data.config_path || '用户目录'}，对任意项目生效。`));
+      }
+      return { status, save, test };
+    }
     openOverlay(title, fill, wide) {
+      this.overlayLocked = false;
       this.closeOverlay();
       const wrap = el('div', 'wb-overlay' + (wide ? ' wide' : ''));
       const box = el('div', 'wb-dialog');
@@ -301,7 +416,10 @@
       fill(body);
       return body;
     }
-    closeOverlay() { if (this.overlay) { this.overlay.remove(); this.overlay = null; } }
+    closeOverlay() {
+      if (this.overlayLocked) return;
+      if (this.overlay) { this.overlay.remove(); this.overlay = null; }
+    }
     openSearch() {
       const body = this.openOverlay(window.MyHandI18n.t('search'), (node) => {
         const input = el('input', 'wb-search-input'); input.type = 'search'; input.placeholder = '搜索会话、命令或内容 (Ctrl+K)';
@@ -552,12 +670,65 @@
               body.appendChild(r);
             }
           } else if (current === 'models') {
-            body.appendChild(el('h3', '', '模型'));
-            const data = await this.api(`/api/model?session=${encodeURIComponent(this.sid)}`);
-            body.appendChild(el('p', 'wb-muted', `当前：${data.provider} / ${data.model}`));
-            const btn = el('button', 'btn btn-subtle', '打开模型选择器 (Alt+P)'); btn.type = 'button';
-            btn.onclick = () => { this.closeOverlay(); this.openModelPicker(); };
-            body.appendChild(btn);
+            body.appendChild(el('h3', '', '模型与服务'));
+            const data = await this.api('/api/config');
+            body.appendChild(el('p', 'wb-muted',
+              `当前：${data.provider} / ${data.model} @ ${data.base_url} · 密钥${data.api_key_set ? '已配置' : '未配置'}`));
+            this.renderConfigForm(body, data, {});
+            const advanced = el('details', 'wb-setup-advanced');
+            advanced.appendChild(el('summary', '', '更多运行参数'));
+            const advBody = el('div', 'wb-setup-advbody');
+            const numRow = (label, key, min, step) => {
+              const wrap = el('div', 'wb-set-row');
+              wrap.appendChild(el('span', '', label));
+              const n = document.createElement('input');
+              n.type = 'number'; n.className = 'wb-num';
+              if (min !== undefined) n.min = min;
+              if (step !== undefined) n.step = step;
+              n.value = data[key] == null ? '' : String(data[key]);
+              n.onchange = async () => {
+                const raw = n.value.trim();
+                const val = raw === '' ? null : Number(raw);
+                if (val !== null && !Number.isFinite(val)) { this.toast('请输入有效数字'); return; }
+                try { await this.api('/api/config', 'POST', { [key]: val }); this.toast('已保存'); }
+                catch (err) { this.toast(err.message); }
+              };
+              wrap.appendChild(n); return wrap;
+            };
+            advBody.appendChild(numRow('单次任务最大轮数 (max_turns)', 'max_turns', '1', '1'));
+            advBody.appendChild(numRow('单次会话成本上限 USD (max_cost_usd)', 'max_cost_usd', '0.01', '0.01'));
+            advBody.appendChild(numRow('上下文窗口 (context_window)', 'context_window', '1', '1'));
+            advBody.appendChild(numRow('单条命令超时秒数 (bash_timeout_s)', 'bash_timeout_s', '1', '1'));
+            const effortRow = el('div', 'wb-set-row');
+            effortRow.appendChild(el('span', '', '推理强度 (reasoning_effort)'));
+            const effort = document.createElement('select');
+            for (const v of ['', 'none', 'low', 'medium', 'high', 'xhigh', 'max']) {
+              const o = el('option', '', v || '默认'); o.value = v;
+              if ((data.reasoning_effort || '') === v) o.selected = true;
+              effort.appendChild(o);
+            }
+            effort.onchange = async () => {
+              try { await this.api('/api/config', 'POST', { reasoning_effort: effort.value || null }); this.toast('已保存'); }
+              catch (err) { this.toast(err.message); }
+            };
+            effortRow.appendChild(effort);
+            advBody.appendChild(effortRow);
+            const priceRow = el('div', 'wb-set-row');
+            priceRow.appendChild(el('span', '', '每百万 token 价格 JSON (pricing)'));
+            const price = el('textarea', 'wb-codearea', JSON.stringify(data.pricing || {}, null, 2));
+            price.rows = 3;
+            price.onchange = async () => {
+              try {
+                const parsed = JSON.parse(price.value || '{}');
+                await this.api('/api/config', 'POST', { pricing: parsed });
+                this.toast('已保存');
+              } catch (err) { this.toast('pricing 格式错误：' + err.message); }
+            };
+            priceRow.appendChild(price);
+            advBody.appendChild(priceRow);
+            advanced.appendChild(advBody);
+            body.appendChild(advanced);
+            body.appendChild(el('p', 'wb-muted', `配置文件：${data.config_path}`));
           } else if (current === 'context') {
             const data = await this.api(`/api/sessions/${encodeURIComponent(this.sid)}/context`);
             body.appendChild(el('h3', '', '上下文'));

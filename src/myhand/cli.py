@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,14 +15,7 @@ from .control import Controller
 from .runtime.agent import Agent
 from .runtime.osutil import SessionLocked
 from .runtime.providers import ModelError, get_provider
-from . import usercommands
 from .usercommands import HARNESS_COMMANDS
-
-REPL_HELP = (
-    "命令：/image <路径> [说明] 发图 · /steer <文字> 插话 · /interrupt 停止 · "
-    "/rewind <轮次> [both] 仅对话回退或连文件一起回退 · "
-    "/model [名称] [--provider chat|anthropic] [--base-url URL] 切换模型 · /help 帮助 · /exit 退出"
-)
 
 
 def _same_tty() -> bool:
@@ -114,17 +106,6 @@ class _Terminal:
         print(f"stopped ({status}){detail}", file=sys.stderr, flush=True)
 
 
-def _read_line() -> str | None:
-    sys.stderr.write("myhand> ")
-    sys.stderr.flush()
-    try:
-        line = sys.stdin.readline()
-    except KeyboardInterrupt:
-        sys.stderr.write("\n")
-        return None
-    return line if line else None
-
-
 def _parse_model_args(text: str) -> tuple[str | None, dict[str, str | None]]:
     """Parse the arguments of `/model` without argparse's process exit."""
     tokens = text.split()
@@ -162,58 +143,15 @@ def _run_interactive(
     image_max_bytes: int = 4_000_000,
     spawn: Callable[[Path], Controller] | None = None,
 ) -> int:
-    from . import repl
+    if not sys.stdin.isatty():
+        print("交互会话需要终端；脚本场景请用 myhand -p \"<任务>\"", file=sys.stderr)
+        return 2
+    from . import tui
 
-    if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("MYHAND_TUI", "1") != "0":
-        from . import tui
-
-        return tui.run_tui(
-            controller, term, cfg=cfg, cwd=cwd, project=project, session=session,
-            image_max_bytes=image_max_bytes, spawn=spawn,
-        )
-
-    shell = repl.Repl(
-        controller,
-        cfg=cfg,
-        cwd=cwd,
-        project=project,
-        session=session,
-        image_max_bytes=image_max_bytes,
-        spawn=spawn or (lambda _path: controller),
+    return tui.run_tui(
+        controller, term, cfg=cfg, cwd=cwd, project=project, session=session,
+        image_max_bytes=image_max_bytes, spawn=spawn,
     )
-    shell.print_help()
-    while True:
-        raw = _read_line()
-        if raw is None:
-            print(file=sys.stderr)
-            return 0
-        task = shell.run_line(raw)
-        if shell.quit:
-            return 0
-        if task is None:
-            continue
-        if task.startswith("/"):
-            expanded = usercommands.expand(cwd, task, project, repl.HARNESS_COMMANDS | set(repl.COMMANDS))
-            if expanded is None:
-                print(f"No command {task.split()[0]}", file=sys.stderr, flush=True)
-                continue
-            task = expanded
-        controller = shell.controller
-        controller.last_error = None
-        term.reset()
-        thread = controller.send_async(task)
-        try:
-            while thread.is_alive():
-                thread.join(timeout=0.1)
-        except KeyboardInterrupt:
-            controller.interrupt()
-            while thread.is_alive():
-                thread.join(timeout=0.1)
-        if controller.last_error is not None:
-            print(f"run error: {controller.last_error}", file=sys.stderr, flush=True)
-            continue
-        status, reply = controller.last_result or ("error", "no result")
-        term.show_result(status, reply, interactive=True)
 
 
 def _add_common_args(parser: argparse.ArgumentParser, *, suppress: bool = False) -> None:

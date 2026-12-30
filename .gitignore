@@ -30,6 +30,11 @@ __pycache__/
 venv/
 build/
 dist/
+!desktop/build/
+!desktop/build/icon.png
+desktop/node_modules/
+desktop/runtime/
+desktop/.pyinstaller/
 
 # Crash dumps and logs
 *.stackdump

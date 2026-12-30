@@ -69,7 +69,9 @@ def test_agent_run_can_switch_between_headless_and_interactive(tmp_path):
         server.close()
 
 
-def test_cli_headless_uses_headless_schema_and_repl_uses_interactive(tmp_path, clean_env, monkeypatch, capsys):
+def test_cli_headless_uses_headless_schema_and_repl_uses_interactive(
+    tmp_path, clean_env, monkeypatch, capsys, scripted_repl
+):
     monkeypatch.chdir(tmp_path)
     server = FakeModelServer([text_response("headless"), text_response("repl")])
     cfg = tmp_path / "config.json"
@@ -80,7 +82,7 @@ def test_cli_headless_uses_headless_schema_and_repl_uses_interactive(tmp_path, c
         assert server.requests[0]["tools"][0]["function"]["parameters"]["required"] == ["command"]
 
         monkeypatch.setattr(sys, "stdin", io.StringIO("task\n/exit\n"))
-        assert main(["--config", str(cfg), "--session", str(tmp_path / "s2")]) == 0
+        assert scripted_repl(["--config", str(cfg), "--session", str(tmp_path / "s2")]) == 0
         capsys.readouterr()
         assert set(server.requests[1]["tools"][0]["function"]["parameters"]["required"]) == {"command", "description"}
     finally:

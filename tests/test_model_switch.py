@@ -13,12 +13,12 @@ from typing import Any
 import pytest
 
 from fakes import FakeModelServer, SlowSseResponse, anthropic_sse, text_response
-from myhand.cli import main
 from myhand.config import CONFIG_ENV, load_config
 from myhand.control import Controller
 from myhand.runtime.agent import Agent
 from myhand.runtime.providers import AnthropicProvider, ChatCompletionsProvider, convert
 from myhand.server import make_server
+from myhand.settings import settings_path
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def test_switch_rejects_unknown_provider_and_while_running(tmp_path, clean_env):
         server.close()
 
 
-def test_cli_repl_model_command(tmp_path, clean_env, monkeypatch, capsys):
+def test_cli_repl_model_command(tmp_path, clean_env, monkeypatch, capsys, scripted_repl):
     monkeypatch.chdir(tmp_path)
     chat_server = FakeModelServer()
     anthropic_server = FakeModelServer([anthropic_text_events("switched ok")])
@@ -192,7 +192,7 @@ def test_cli_repl_model_command(tmp_path, clean_env, monkeypatch, capsys):
             ]
         )
         monkeypatch.setattr(sys, "stdin", io.StringIO(lines))
-        assert main(["--config", str(cfg_path), "--session", str(session)]) == 0
+        assert scripted_repl(["--config", str(cfg_path), "--session", str(session)]) == 0
 
         err = capsys.readouterr().err
         assert "当前模型：chat-a (chat)" in err
@@ -203,7 +203,7 @@ def test_cli_repl_model_command(tmp_path, clean_env, monkeypatch, capsys):
         assert len(anthropic_server.requests) == 1
         assert anthropic_server.requests[0]["model"] == "claude-x"
         assert anthropic_server.paths[0] == "/v1/messages"
-        assert not (Path.home() / ".myhand" / "config.json").exists()
+        assert not settings_path().exists()
     finally:
         chat_server.close()
         anthropic_server.close()

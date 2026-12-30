@@ -2,13 +2,46 @@
   "name": "myhand-desktop",
   "productName": "MyHand",
   "version": "0.1.0",
-  "description": "A thin desktop window around `myhand web`.",
+  "description": "Windows desktop app for MyHand with a bundled CLI.",
   "private": true,
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "icon": "python scripts/render-icon.py",
+    "bundle:cli": "node scripts/bundle-cli.js",
+    "pack": "node scripts/dist.js",
+    "dist": "npm run bundle:cli && npm run pack"
   },
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.myhand.desktop",
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime/myhand",
+        "to": "myhand",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "artifactName": "MyHand-Setup-${version}.${ext}",
+      "perMachine": false,
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

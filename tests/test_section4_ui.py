@@ -343,3 +343,50 @@ def test_desktop_shell_and_js_syntax():
         ]:
             result = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
             assert result.returncode == 0, f"{script.name}: {result.stderr}"
+
+
+def test_web_send_button_does_not_send_pointer_event():
+    app = (ROOT / "src" / "myhand" / "web" / "app.js").read_text(encoding="utf-8")
+    assert "$('send').onclick = () => submitTask();" in app
+    assert "typeof override === 'string'" in app
+
+
+def test_web_hides_injected_context_block():
+    web = ROOT / "src" / "myhand" / "web"
+    app = (web / "app.js").read_text(encoding="utf-8")
+    timeline = (web / "timeline.js").read_text(encoding="utf-8")
+    state = (web / "state.js").read_text(encoding="utf-8")
+    assert "window.myhandDisplayContent" in state
+    assert "window.myhandDisplayContent(item.content)" in app
+    assert "window.myhandDisplayContent(item.content)" in timeline
+    node = __import__("shutil").which("node")
+    if node:
+        script = (
+            "const fs=require('fs'),vm=require('vm');"
+            "const ctx={window:{},localStorage:{getItem:()=>null,setItem:()=>{}}};"
+            "vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),ctx);"
+            "const raw='<context>\\n<environment>\\ncwd: C:\\\\Users\\\\yyh\\n</environment>\\n</context>\\n\\n当前在哪个目录下';"
+            "if(ctx.window.myhandDisplayContent(raw)!=='当前在哪个目录下') process.exit(1);"
+            "if(ctx.window.myhandDisplayContent('普通消息')!=='普通消息') process.exit(1);"
+        )
+        result = subprocess.run([node, "-e", script, str(web / "state.js")], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+
+def test_desktop_windows_installer_config():
+    desktop = ROOT / "desktop"
+    package = json.loads((desktop / "package.json").read_text(encoding="utf-8"))
+    build = package["build"]
+    assert build["win"]["target"] == [{"target": "nsis", "arch": ["x64"]}]
+    assert build["nsis"]["perMachine"] is False
+    assert "MyHand-Setup-" in build["nsis"]["artifactName"]
+    assert any(item["to"] == "myhand" for item in build["extraResources"])
+    assert (desktop / "build" / "icon.png").is_file()
+    assert (desktop / "bundle_entry.py").is_file()
+    assert (desktop / "scripts" / "bundle-cli.js").is_file()
+    assert (desktop / "scripts" / "dist.js").is_file()
+    node = __import__("shutil").which("node")
+    if node:
+        for script in (desktop / "scripts" / "bundle-cli.js", desktop / "scripts" / "dist.js"):
+            result = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr

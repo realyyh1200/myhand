@@ -79,14 +79,28 @@ def test_missing_key_returns_config_error(tmp_path, clean_env, capsys):
     assert "config error" in capsys.readouterr().err
 
 
-def test_interactive_repl_runs_multiple_tasks_and_commands(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_requires_terminal(tmp_path, clean_env, capsys):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"base_url": "https://api.deepseek.com", "api_key": "test-key"}), encoding="utf-8"
+    )
+
+    rc = main(["--config", str(cfg_path)])
+
+    assert rc == 2
+    assert "交互会话需要终端" in capsys.readouterr().err
+
+
+def test_interactive_repl_runs_multiple_tasks_and_commands(
+    tmp_path, clean_env, monkeypatch, capsys, scripted_repl
+):
     server = FakeModelServer([tool_call_response("echo hi"), text_response("first done"), text_response("second done")])
     try:
         cfg_path = tmp_path / "config.json"
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("/help\n/steer 插话内容\nfirst task\nsecond task\n/exit\n"))
 
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0
@@ -99,7 +113,7 @@ def test_interactive_repl_runs_multiple_tasks_and_commands(tmp_path, clean_env, 
         server.close()
 
 
-def test_interactive_repl_image_command(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_repl_image_command(tmp_path, clean_env, monkeypatch, capsys, scripted_repl):
     server = FakeModelServer([text_response("收到图片")])
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     image = tmp_path / "dot.png"
@@ -110,7 +124,7 @@ def test_interactive_repl_image_command(tmp_path, clean_env, monkeypatch, capsys
         stdin = f"/image {image.as_posix()} 看看这张图\n/exit\n"
         monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
 
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0
@@ -122,7 +136,9 @@ def test_interactive_repl_image_command(tmp_path, clean_env, monkeypatch, capsys
         server.close()
 
 
-def test_interactive_repl_rewind_both_restores_files(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_repl_rewind_both_restores_files(
+    tmp_path, clean_env, monkeypatch, capsys, scripted_repl
+):
     work = tmp_path / "work"
     work.mkdir()
     target = work / "a.txt"
@@ -134,7 +150,7 @@ def test_interactive_repl_rewind_both_restores_files(tmp_path, clean_env, monkey
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("task\n/rewind 1 both\n/exit\n"))
 
-        rc = main(
+        rc = scripted_repl(
             [
                 "--config", str(cfg_path),
                 "--session", str(tmp_path / "sess"),
@@ -150,14 +166,14 @@ def test_interactive_repl_rewind_both_restores_files(tmp_path, clean_env, monkey
         server.close()
 
 
-def test_interactive_repl_rewind_and_eof(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_repl_rewind_and_eof(tmp_path, clean_env, monkeypatch, capsys, scripted_repl):
     server = FakeModelServer([text_response("one"), text_response("two")])
     try:
         cfg_path = tmp_path / "config.json"
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("first\n/rewind 1\nsecond\n"))
 
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0
@@ -169,7 +185,7 @@ def test_interactive_repl_rewind_and_eof(tmp_path, clean_env, monkeypatch, capsy
 
 
 def test_interactive_repl_streams_reply_once_without_stdout_stderr_split(
-    tmp_path, clean_env, monkeypatch, capsys
+    tmp_path, clean_env, monkeypatch, capsys, scripted_repl
 ):
     server = FakeModelServer([tool_call_response("echo hi"), text_response("TURN1_DONE")])
     try:
@@ -177,7 +193,7 @@ def test_interactive_repl_streams_reply_once_without_stdout_stderr_split(
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("task\n/exit\n"))
 
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0
@@ -191,7 +207,7 @@ def test_interactive_repl_streams_reply_once_without_stdout_stderr_split(
         server.close()
 
 
-def test_interactive_repl_shows_error_reason(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_repl_shows_error_reason(tmp_path, clean_env, monkeypatch, capsys, scripted_repl):
     server = FakeModelServer([text_response("unused")])
     server.status_for_request = lambda n, payload: 401
     try:
@@ -199,7 +215,7 @@ def test_interactive_repl_shows_error_reason(tmp_path, clean_env, monkeypatch, c
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("task\n/exit\n"))
 
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0
@@ -214,7 +230,9 @@ def test_mcp_subcommand_routes_to_mcp_cli(capsys):
     assert "no MCP servers configured" in capsys.readouterr().out
 
 
-def test_interactive_trust_prompt_loads_project_instructions(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_trust_prompt_loads_project_instructions(
+    tmp_path, clean_env, monkeypatch, capsys, scripted_repl
+):
     (tmp_path / "AGENTS.md").write_text("PROJECT_ONLY_RULE", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     server = FakeModelServer([text_response("ok")])
@@ -223,7 +241,7 @@ def test_interactive_trust_prompt_loads_project_instructions(tmp_path, clean_env
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("y\ntask\n/exit\n"))
 
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0

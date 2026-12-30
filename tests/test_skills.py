@@ -139,7 +139,9 @@ def test_cli_skills_command_and_first_message(tmp_path, clean_env, monkeypatch, 
         server.close()
 
 
-def test_interactive_trust_prompt_triggers_on_project_skills(tmp_path, clean_env, monkeypatch, capsys):
+def test_interactive_trust_prompt_triggers_on_project_skills(
+    tmp_path, clean_env, monkeypatch, capsys, scripted_repl
+):
     monkeypatch.chdir(tmp_path)
     _skill(tmp_path / ".agents" / "skills", "alpha", "alpha skill")
     cfg_path = tmp_path / "config.json"
@@ -147,7 +149,7 @@ def test_interactive_trust_prompt_triggers_on_project_skills(tmp_path, clean_env
     try:
         cfg_path.write_text(json.dumps({"base_url": server.url, "model": "fake-model"}), encoding="utf-8")
         monkeypatch.setattr(sys, "stdin", io.StringIO("y\ntask\n/exit\n"))
-        rc = main(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
 
         assert rc == 0 and "是否信任" in captured.err

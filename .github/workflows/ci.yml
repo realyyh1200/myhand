@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   checks:
@@ -40,3 +41,24 @@ jobs:
           uv run --no-sync python .github/scripts/ci.py
           shards --shards 3 --index ${{ matrix.shard }} --
           uv run --no-sync pytest -q
+
+  windows-installer:
+    name: Windows x64 installer (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.13
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build bundled CLI and NSIS installer
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyHand-Setup-win-x64
+          path: desktop/dist/MyHand-Setup-*.exe

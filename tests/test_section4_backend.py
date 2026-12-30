@@ -273,7 +273,7 @@ def test_web_daemon_ensure_reuses_and_stops(tmp_path, clean_env, monkeypatch):
                 pass
 
 
-def test_repl_command_table_and_shell_commands(tmp_path, clean_env, monkeypatch, capsys):
+def test_repl_command_table_and_shell_commands(tmp_path, clean_env, monkeypatch, capsys, scripted_repl):
     assert len(repl.COMMANDS) >= 20
     assert {"help", "new", "fork", "resume", "status", "usage", "diff", "undo", "rewind",
             "copy", "context", "export", "model", "effort", "mcp", "skills", "add-dir",
@@ -291,7 +291,7 @@ def test_repl_command_table_and_shell_commands(tmp_path, clean_env, monkeypatch,
         ])
         monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
         monkeypatch.chdir(tmp_path)
-        rc = main(["--config", str(cfg), "--session", str(tmp_path / "sess")])
+        rc = scripted_repl(["--config", str(cfg), "--session", str(tmp_path / "sess")])
         captured = capsys.readouterr()
         assert rc == 0
         assert "shared-out" in captured.err and "private-out" in captured.err

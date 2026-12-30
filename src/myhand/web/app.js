@@ -38,7 +38,26 @@ window.myhandApi = api;
 
 async function ensureTrust(err) {
   if (err.code !== 'needs_trust') return false;
-  const trusted = window.confirm('信任此目录并加载其中的 AGENTS.md？\n（无论是否信任，命令都以你的权限运行，没有沙箱）');
+  const trusted = await new Promise((resolve) => {
+    const wb = ui.wb;
+    if (!wb) { resolve(window.confirm('信任此目录并加载其中的 AGENTS.md？\n（无论是否信任，命令都以你的权限运行，没有沙箱）')); return; }
+    wb.openOverlay('目录信任', (body) => {
+      body.appendChild(el('p', '', '信任此目录并加载其中的 AGENTS.md？'));
+      body.appendChild(el('p', 'wb-muted', '无论是否信任，命令都以你的权限运行，没有沙箱。'));
+      const actions = el('div', 'wb-setup-actions');
+      const no = el('button', 'btn btn-subtle', '不信任'); no.type = 'button';
+      const yes = el('button', 'btn btn-primary', '信任'); yes.type = 'button';
+      no.onclick = () => { wb.overlayLocked = false; wb.closeOverlay(); resolve(false); };
+      yes.onclick = () => { wb.overlayLocked = false; wb.closeOverlay(); resolve(true); };
+      actions.appendChild(no); actions.appendChild(yes);
+      body.appendChild(actions);
+    });
+    const head = wb.overlay && wb.overlay.querySelector('.wb-dialog-head');
+    const close = head && head.querySelector('button');
+    if (close) close.remove();
+    wb.overlay.onmousedown = null;
+    wb.overlayLocked = true;
+  });
   await api('/api/trust', 'POST', { trusted });
   return true;
 }
@@ -146,7 +165,9 @@ function renderState(state) {
   const commands = toolCommands(items);
   items.forEach((item, index) => {
     const role = item.role || 'unknown';
-    const content = item.content == null ? '' : String(item.content);
+    const content = role === 'user'
+      ? window.myhandDisplayContent(item.content)
+      : item.content == null ? '' : String(item.content);
     if (role === 'user' || role === 'assistant') {
       const box = el('div', `msg ${role}`);
       box.dataset.index = String(index);
@@ -307,7 +328,7 @@ async function refreshSessions(preferred, forceOpen = false) {
 }
 
 async function submitTask(override) {
-  const text = String(override == null ? $('prompt').value : override).trim();
+  const text = String(typeof override === 'string' ? override : $('prompt').value).trim();
   if (!text) return;
   if (running) {
     $('steer').value = text;
@@ -326,7 +347,7 @@ async function submitTask(override) {
   }
 }
 
-$('send').onclick = submitTask;
+$('send').onclick = () => submitTask();
 
 async function uploadImages(files) {
   for (const file of Array.from(files || [])) {
@@ -526,11 +547,22 @@ function initWorkbench() {
   ui.wb = wb;
 
   window.myhandSetMaxCost = (value) => { ui.maxCost = value; if (ui.lastMeta) renderMeter(ui.lastMeta); };
+  api('/api/config').then((cfg) => {
+    if (!cfg.ready) ui.wb.openSetupWizard(cfg, () => {
+      refreshSessions().catch((err) => addNotice(`连接失败：${err.message}`));
+    });
+  }).catch(console.error);
   api('/api/workbench/settings').then((s) => {
     if (s.theme && s.theme !== 'auto') applyTheme(s.theme);
     suggestions.setEnabled(Boolean(s.next_question));
     window.myhandSetMaxCost(s.max_cost_usd);
   }).catch(console.error);
+
+  if (window.myhandDesktop && window.myhandDesktop.onCommand) {
+    window.myhandDesktop.onCommand((cmd) => {
+      if (cmd === 'settings') ui.wb.openSettings('models');
+    });
+  }
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && running && !ui.wb.overlay && !ui.wb.pop) {

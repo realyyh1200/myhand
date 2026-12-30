@@ -52,4 +52,13 @@
     all() { return Object.assign({}, cache); },
     client: () => client,
   };
+
+  /* The injected <context> block is for the model, not the human chat view. */
+  window.myhandDisplayContent = function (content) {
+    const text = content == null ? '' : String(content);
+    if (!text.startsWith('<context>\n<environment>\n')) return text;
+    const endTag = '\n</context>\n\n';
+    const end = text.indexOf(endTag);
+    return end < 0 ? text : text.slice(end + endTag.length);
+  };
 })();

@@ -12,6 +12,7 @@ MyHand 是一个能在终端里自己执行 `bash` 命令来完成任务的 AI �
 - [基本用法](#基本用法)
 - [交互终端](#交互终端)
 - [Web 工作台与桌面窗口](#web-工作台与桌面窗口)
+- [Windows 桌面安装包](#windows-桌面安装包)
 - [常用命令、技能与 MCP](#常用命令技能与-mcp)
 - [文件快照与回退](#文件快照与回退)
 - [配置教程](#配置教程)
@@ -26,15 +27,25 @@ MyHand 是一个能在终端里自己执行 `bash` 命令来完成任务的 AI �
 
 需要 Python 3.13 和 [`uv`](https://docs.astral.sh/uv/)，并准备一个可用的模型服务（OpenAI 兼容接口或 Anthropic 接口均可，本地模型服务也可以）。
 
+### 1. 安装（只需一次）
+
+在准备放源码的目录执行：
+
 ```bash
 git clone https://github.com/realyyh1200/myhand.git myhand
 cd myhand
 uv sync --extra dev
+uv tool install .          # 装成全局命令，之后任意目录都能直接敲 myhand
+```
 
-# 设置密钥（推荐使用环境变量，不要写进项目文件）
-export MYHAND_API_KEY="your-api-key"
+新终端找不到 `myhand` 时执行 `uv tool update-shell` 并重开终端。
 
-# 首次运行：把 ~/.myhand/config.json 指向你的模型服务
+### 2. 配置模型和密钥（只需一次）
+
+在任意目录执行；配置写进用户主目录，对所有项目生效：
+
+```bash
+export MYHAND_API_KEY="your-api-key"   # 只当前终端有效；写进 shell 配置或用 setx 可长期生效
 cat > ~/.myhand/config.json <<'EOF'
 {
   "provider": "chat",
@@ -43,25 +54,40 @@ cat > ~/.myhand/config.json <<'EOF'
   "api_key_env": "MYHAND_API_KEY"
 }
 EOF
-
-# 执行第一个任务
-uv run myhand -p "列出当前目录的文件，并说明这个项目是做什么的"
 ```
+
+Windows PowerShell：
+
+```powershell
+$env:MYHAND_API_KEY="your-api-key"   # 跨终端生效用 setx MYHAND_API_KEY "your-api-key"
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.myhand" | Out-Null
+[IO.File]::WriteAllText("$env:USERPROFILE\.myhand\config.json", '{"provider":"chat","base_url":"https://api.deepseek.com","model":"deepseek-chat","api_key_env":"MYHAND_API_KEY"}')
+```
+
+### 3. 在自己的项目目录使用（带 TUI）
+
+```bash
+cd /path/to/your-project
+myhand                      # 在当前目录开启全屏 TUI 交互会话
+myhand -c                   # 继续这里的上一次会话
+myhand -p "修复失败的测试"     # 无界面运行：过程输出到 stderr，最终总结输出到 stdout
+```
+
+交互模式固定是全屏 TUI（与 FreeHand 一致），要求真实终端；进程的当前目录决定 `bash`、会话目录 `.myhand/sessions/` 与文件快照的位置。换目录后若报 `config error: 缺少 API key`，说明第 2 步的配置或密钥没生效，可用 `myhand status` 查看实际加载的配置路径；项目目录里的 `myhand.json` 只对该目录生效，配置优先级见「配置教程」。
 
 也可以直接用命令行参数指定服务，不写配置文件：
 
 ```bash
-uv run myhand -p "hello" \
+myhand -p "hello" \
   --api-base https://api.deepseek.com \
   --model deepseek-chat \
   --api-key-env MYHAND_API_KEY
 ```
 
-先检查环境是否正常（不会调用模型）：
+先检查环境是否正常（`doctor` 不会调用模型）：
 
 ```bash
-uv run myhand doctor
-uv run pytest -q
+myhand doctor
 ```
 
 ---
@@ -78,9 +104,8 @@ myhand -p "查看 git status" --json
 # 从标准输入读取任务
 echo "解释 src/myhand/runtime/agent.py 的主循环" | myhand -p -
 
-# 进入交互模式；不需要全屏界面时加 MYHAND_TUI=0
+# 在当前目录进入全屏 TUI 交互模式
 myhand
-MYHAND_TUI=0 myhand
 
 # 接着上次继续 / 从某个会话复制一份新分支
 myhand -c
@@ -94,7 +119,7 @@ myhand --resume --fork
 
 ## 交互终端
 
-直接运行 `myhand` 会进入一个可翻页、可补全、带状态条的终端界面：能上下翻看历史输出、搜索、用 `/` 选命令、用 `@` 选文件路径、自动匹配深浅色主题，底部还会显示当前轮数和用量。想用最简单的一行输入模式，就设 `MYHAND_TUI=0`。
+直接运行 `myhand` 会进入一个可翻页、可补全、带状态条的终端界面：能上下翻看历史输出、搜索、用 `/` 选命令、用 `@` 选文件路径、自动匹配深浅色主题，底部还会显示当前轮数和用量。
 
 | 按键 | 作用 |
 |---|---|
@@ -134,6 +159,28 @@ myhand web --background --json
 - 用 `Alt+↑↓` 在不同提问之间跳转，设置主题、下一问建议和单次会话费用上限。
 
 `desktop/` 提供一个桌面应用窗口，里面显示的就是本地网页界面，不包含额外逻辑。开发运行：`cd desktop && npm install && npm start`。
+
+---
+
+## Windows 桌面安装包
+
+面向普通 Windows 用户的图形客户端，最终产物是 `desktop/dist/MyHand-Setup-<version>.exe`（NSIS 用户级安装，无需管理员权限），支持 Windows 10 (1809+) / Windows 11 x64。
+
+- 安装包内置 Python 3.13 与 `myhand.exe` 本地服务，用户无需安装 Python、uv 或 Node.js；`myhand.exe` 不加入 PATH。
+- 模型服务、API 密钥及运行参数全部在首次启动向导和「设置 → 模型与服务」里配置，保存到 `%USERPROFILE%\.myhand\config.json`，不用手写 JSON 或环境变量；界面只显示密钥「已配置」，不回显明文。
+- 菜单「打开文件夹…」选择工作目录，切换目录会重启本地服务；会话和配置与命令行版共用。
+- 模型执行 `bash` 仍需 Git for Windows；首次启动会检测并给出安装命令 `winget install --id Git.Git -e`。
+- 本地构建未签名，Windows SmartScreen 会提示「未知发布者」；正式分发需代码签名证书（构建时设置 `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` 即可自动签名）。
+
+在构建机上生成安装包（需 Python 3.13 + uv、Node.js 22+ 及网络以下载 Electron / electron-builder / PyInstaller）：
+
+```powershell
+cd desktop
+npm install
+npm run dist
+```
+
+产物为 `desktop/dist/MyHand-Setup-0.1.0.exe`；只开发界面可先 `npm run bundle:cli` 再 `npm start`。
 
 ---
 
@@ -228,7 +275,7 @@ myhand> /rewind 3 both
 
 ### 环境变量
 
-常用：`MYHAND_API_KEY`（默认密钥变量）、`MYHAND_HOME`（数据目录）、`MYHAND_CONFIG`（指定配置文件）、`MYHAND_MODEL`、`MYHAND_BASE_URL`、`MYHAND_PROVIDER`、`MYHAND_MAX_COST_USD`、`MYHAND_TUI=0`（关闭全屏终端界面）、`MYHAND_WEB_IDLE_S`（后台网页空闲退出秒数，默认 600）。完整列表见 `src/myhand/config.py`。
+常用：`MYHAND_API_KEY`（默认密钥变量）、`MYHAND_HOME`（数据目录）、`MYHAND_CONFIG`（指定配置文件）、`MYHAND_MODEL`、`MYHAND_BASE_URL`、`MYHAND_PROVIDER`、`MYHAND_MAX_COST_USD`、`MYHAND_WEB_IDLE_S`（后台网页空闲退出秒数，默认 600）。完整列表见 `src/myhand/config.py`。
 
 ### Anthropic 接口示例
 

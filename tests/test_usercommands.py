@@ -85,7 +85,7 @@ def test_untrusted_folder_excludes_project_commands_and_skills(tmp_path, isolate
     assert "mine" in untrusted and "proj" not in untrusted and "localskill" not in untrusted
 
 
-def test_cli_headless_and_repl_slash_commands(tmp_path, clean_env, monkeypatch, capsys):
+def test_cli_headless_and_repl_slash_commands(tmp_path, clean_env, monkeypatch, capsys, scripted_repl):
     monkeypatch.chdir(tmp_path)
     trust.set_trust(tmp_path, True)
     skill = _skill(tmp_path / ".agents" / "skills", "audit", "audit changed files")
@@ -101,7 +101,7 @@ def test_cli_headless_and_repl_slash_commands(tmp_path, clean_env, monkeypatch, 
         assert len(server.requests) == 1 and "no command /nope" in capsys.readouterr().err
 
         monkeypatch.setattr(sys, "stdin", io.StringIO("/help\n/audit 查安全\n/nope\n/exit\n"))
-        assert main(["--config", str(cfg_path), "--session", str(tmp_path / "s3")]) == 0
+        assert scripted_repl(["--config", str(cfg_path), "--session", str(tmp_path / "s3")]) == 0
         captured = capsys.readouterr()
         assert "/audit" in captured.err and "No command /nope" in captured.err
         assert len(server.requests) == 2
