@@ -1,9 +1,8 @@
 # MyHand
 
-一个基于 Python 3.13 的 coding agent 实现，核心能力与行为边界对齐 [FreeHand](https://github.com/microsoft/FreeHand)：**对模型极简，对人完整**。
+MyHand 是一个能在终端里自己执行 `bash` 命令来完成任务的 AI 助手，设计与行为对齐 [FreeHand](https://github.com/microsoft/FreeHand)。
 
-- 对模型：只有一个 `bash` 工具，系统提示词描述职责而不替模型做计划、压缩或审批；`transcript.json` 就是模型的全部上下文，模型可以用 `bash` 直接编辑它。
-- 对人：配置与密钥隔离、终端 TUI / REPL、本地 Web 工作台、完整日志与请求追踪、离线假模型测试、失败重试与上下文修复、私有 git 文件快照与真回退。
+它的出发点很克制：给模型的工具只有一个 `bash`，不替模型做计划、压缩或审批；所有对话与命令记录都放在一个 `transcript.json` 里，模型自己可以读写它。围绕这件事，面向使用者提供完整的配置、实时界面、日志、回退和安全控制。
 
 ---
 
@@ -11,22 +10,21 @@
 
 - [快速开始](#快速开始)
 - [基本用法](#基本用法)
-- [交互终端（TUI / REPL）](#交互终端tui--repl)
-- [Web 工作台与桌面壳](#web-工作台与桌面壳)
-- [斜杠命令、skills、MCP 与文件补全](#斜杠命令skillsmcp-与文件补全)
+- [交互终端](#交互终端)
+- [Web 工作台与桌面窗口](#web-工作台与桌面窗口)
+- [常用命令、技能与 MCP](#常用命令技能与-mcp)
 - [文件快照与回退](#文件快照与回退)
 - [配置教程](#配置教程)
-- [安全与信任边界](#安全与信任边界)
-- [CLI 命令速查](#cli-命令速查)
+- [安全说明](#安全说明)
+- [命令速查](#命令速查)
 - [开发与测试](#开发与测试)
 - [目录结构](#目录结构)
-- [兼容性说明](#兼容性说明)
 
 ---
 
 ## 快速开始
 
-环境要求：Python 3.13、[`uv`](https://docs.astral.sh/uv/)、可用的 OpenAI 兼容或 Anthropic Messages API（本地模型服务也可以）。
+需要 Python 3.13 和 [`uv`](https://docs.astral.sh/uv/)，并准备一个可用的模型服务（OpenAI 兼容接口或 Anthropic 接口均可，本地模型服务也可以）。
 
 ```bash
 git clone https://github.com/realyyh1200/myhand.git myhand
@@ -46,11 +44,11 @@ cat > ~/.myhand/config.json <<'EOF'
 }
 EOF
 
-# 无头执行一个任务
+# 执行第一个任务
 uv run myhand -p "列出当前目录的文件，并说明这个项目是做什么的"
 ```
 
-也可以直接用命令行参数覆盖，不写配置文件：
+也可以直接用命令行参数指定服务，不写配置文件：
 
 ```bash
 uv run myhand -p "hello" \
@@ -59,7 +57,7 @@ uv run myhand -p "hello" \
   --api-key-env MYHAND_API_KEY
 ```
 
-离线自检（不调用真实模型）：
+先检查环境是否正常（不会调用模型）：
 
 ```bash
 uv run myhand doctor
@@ -71,34 +69,32 @@ uv run pytest -q
 ## 基本用法
 
 ```bash
-# 无头模式：完成后打印最终回复
+# 执行一次任务，完成后打印结果（适合脚本调用）
 myhand -p "修复 README 中的拼写错误"
 
-# 无头模式 + 逐行 JSON 事件（适合脚本消费）
+# 同上，但按行输出 JSON 事件
 myhand -p "查看 git status" --json
 
 # 从标准输入读取任务
 echo "解释 src/myhand/runtime/agent.py 的主循环" | myhand -p -
 
-# 交互模式（TTY 下自动进入 TUI；禁用 TUI 则使用 REPL）
+# 进入交互模式；不需要全屏界面时加 MYHAND_TUI=0
 myhand
 MYHAND_TUI=0 myhand
 
-# 续跑 / 分支
+# 接着上次继续 / 从某个会话复制一份新分支
 myhand -c
 myhand --resume 20261230-145145-400b
 myhand --resume --fork
 ```
 
-一次任务是一次 `Agent.run()` 循环；一轮 = 一次模型调用 + 该回复携带的全部 `bash` 调用。退出状态包括 `done`、`max_turns`、`max_cost`、`interrupted`、`error`。
-
-每条 `bash` 命令通过 `bash -lc` 执行，stdout/stderr 合并；超时会杀掉整个进程树；超长输出截断显示但完整落盘到会话目录的 `log/outputs/<n>.txt`。
+一个任务会反复经历「模型给命令 → 执行命令 → 把输出还给模型」，直到模型给出最终答复，或达到轮数、费用、时间上限。命令输出过长时界面只显示前一部分，完整内容会保存在会话目录里。
 
 ---
 
-## 交互终端（TUI / REPL）
+## 交互终端
 
-在 TTY 下直接运行 `myhand` 进入 stdlib-only 的终端 UI：ANSI raw mode、可滚动日志、上下文 meter 与 slam 动画、明暗主题自动探测（OSC 11 / `COLORFGBG`）、`/` 与 `@` 补全菜单、问题面板。用 `MYHAND_TUI=0` 退回轻量 REPL。
+直接运行 `myhand` 会进入一个可翻页、可补全、带状态条的终端界面：能上下翻看历史输出、搜索、用 `/` 选命令、用 `@` 选文件路径、自动匹配深浅色主题，底部还会显示当前轮数和用量。想用最简单的一行输入模式，就设 `MYHAND_TUI=0`。
 
 | 按键 | 作用 |
 |---|---|
@@ -112,134 +108,129 @@ myhand --resume --fork
 | `Ctrl+G`、`Ctrl+L`、`Ctrl+D` | 在 `$EDITOR` 编辑、重绘、退出 |
 | `?` | 快捷键帮助 |
 
-`!ls -la` 把本地命令输出同时写入对话上下文，`!!ls -la` 只显示不共享。
+`!ls -la` 会在本地执行命令，并把输出一起给模型看；`!!ls -la` 只显示结果，不给模型。
 
 ---
 
-## Web 工作台与桌面壳
+## Web 工作台与桌面窗口
 
 ```bash
-# 启动本地 Web（仅监听 127.0.0.1，URL 带随机 token）
+# 启动本地网页界面（只在本机可访问，地址带随机访问码）
 myhand web
 
-# 不自动打开浏览器 / 打印一行 JSON 供脚本使用
+# 不自动打开浏览器 / 打印一行 JSON 地址
 myhand web --no-open
 myhand web --json
 
-# 后台服务：同一构建复用，空闲自动退出，与 CLI 会话互通
+# 后台常驻：与命令行会话互通，空闲时自动退出
 myhand web --background --json
 ```
 
-Web 界面提供：
+网页里可以做这些事：
 
-- 会话侧栏：新建、全局搜索（`Ctrl+K`）、动态、置顶、项目与历史会话分组。
-- 侧边面板：Changes（改动对比）、Files（文件树与只读预览）、Git（状态/暂存/提交/拉取）、Preview（本地 HTML/图片/PDF 沙箱预览）。
-- 交互式终端标签页（`Ctrl+J`）：由 PTY / Windows ConPTY 驱动，**不进入模型上下文**。
-- 时间线跳转（`Alt+↑↓`）、回到最新、补全菜单、文件图标、主题切换、设置窗口。
-- 设置 → 通用：主题、bash 进度描述、下一问建议、**单次会话成本上限（USD，留空不设置）**。
+- 左侧管理会话：新建、搜索（`Ctrl+K`）、置顶、按项目分组、查看历史。
+- 右侧面板看文件改动、浏览文件与预览、操作 Git、打开本地网页或图片预览。
+- `Ctrl+J` 打开独立终端标签页，可以自己敲命令，不会混进模型对话。
+- 用 `Alt+↑↓` 在不同提问之间跳转，设置主题、下一问建议和单次会话费用上限。
 
-`desktop/` 是一个 Electron 薄壳，只负责把 `myhand web --background --json` 的页面装进窗口；没有 agent 逻辑，也不接触凭据。开发运行：`cd desktop && npm install && npm start`。
+`desktop/` 提供一个桌面应用窗口，里面显示的就是本地网页界面，不包含额外逻辑。开发运行：`cd desktop && npm install && npm start`。
 
 ---
 
-## 斜杠命令、skills、MCP 与文件补全
+## 常用命令、技能与 MCP
 
-交互模式下输入 `/help` 查看完整命令。常用：
+交互模式下输入 `/help` 查看完整列表。常用命令：
 
 | 命令 | 说明 |
 |---|---|
-| `/image <路径> [说明]` | 加载图片（PNG/JPEG/GIF/WebP，默认 4 MB 内） |
-| `/steer <文字>` | 运行中插话，在下一轮模型调用前注入 |
-| `/interrupt` | 立即停止模型流并杀掉当前 bash 进程树 |
-| `/rewind <轮次> [both]` | 回退到指定轮；`both` 同时恢复文件 |
-| `/undo` | 撤销上一轮对话与文件 |
-| `/model`、`/effort`、`/budget` | 会话内切换模型/协议、推理强度、成本上限（USD，`off` 取消） |
-| `/theme`、`/shortcuts` | 主题、快捷键帮助 |
-| `/context`、`/diff`、`/export`、`/trace` | 上下文、git diff、导出、请求追踪 |
-| `/mcp`、`/skills`、`/status`、`/usage` | MCP 管理、skills 清单、状态、用量 |
+| `/image <路径> [说明]` | 附带图片（PNG/JPEG/GIF/WebP，默认 4 MB 内） |
+| `/steer <文字>` | 任务运行中补充一句话，下一轮生效 |
+| `/interrupt` | 立即停止当前任务 |
+| `/rewind <轮次> [both]` | 回退到指定轮；加 `both` 同时还原文件 |
+| `/undo` | 撤销上一轮的对话与文件改动 |
+| `/model`、`/effort`、`/budget` | 切换模型、调整推理强度、设置费用上限（`off` 取消） |
+| `/theme`、`/shortcuts` | 切换主题、查看快捷键 |
+| `/context`、`/diff`、`/export`、`/trace` | 查看上下文、git diff、导出会话、查看调用记录 |
+| `/mcp`、`/skills`、`/status`、`/usage` | MCP 管理、技能清单、状态、用量 |
 
-**Skills**：按 `<skill-dir>/<name>/SKILL.md` 发现，文件头需含 `name` 与 `description`。模型首条消息只收到简短的 skills 清单（名称、描述、路径），匹配任务时自己用 `bash` 读取 `SKILL.md`。查找顺序：`~/.agents/skills`、`~/.myhand/skills`、项目 `.agents/skills` / `.myhand/skills`（项目 skills 仅在信任目录加载）。
+**技能（Skills）**：把说明写在 `SKILL.md` 文件里，放在 `~/.myhand/skills/<技能名>/` 或项目的 `.agents/skills/`、`.myhand/skills/` 下，文件开头注明名称和用途。模型会先看到一份简短清单，遇到匹配的任务时自己用 `bash` 读取详情。项目里的技能只在信任该目录后生效。
 
-**MCP**：MCP 不增加模型可见工具，模型工具始终只有 `bash`；由人通过 CLI 使用：
+**MCP**：MCP 服务由使用者通过命令管理，不会给模型增加新工具：
 
 ```bash
 myhand mcp list
-myhand mcp add local -- python my_mcp_server.py          # stdio
+myhand mcp add local -- python my_mcp_server.py
 myhand mcp add remote --url https://example.com/mcp --header "Authorization=Bearer ..."
 myhand mcp tools local
 myhand mcp call local my_tool --json '{"arg": 1}'
 myhand mcp remove local
 ```
 
-`@路径` 补全由本地文件索引驱动，只插入路径文本，不自动读取或注入文件内容。
+输入 `@` 时会自动列出本地文件路径供选择，只插入路径文字，不会擅自读取文件内容。
 
 ---
 
 ## 文件快照与回退
 
-每一轮开始时在 `$MYHAND_HOME/snapshots/<目录名>-<hash>` 的**私有 git 仓库**里做内容哈希去重快照（`--git-dir` / `--work-tree` 显式指定），绝不写项目自己的 `.git`、index 或分支；若项目本身是 git 仓库，通过 `objects/info/alternates` 只读借用对象库。
-
-回退时按轮 diff 逆序撤销并检测冲突：
+每轮开始前，MyHand 会把工作目录的文件存一份快照到用户目录下的独立仓库里，不改动项目自己的 `.git`，也不会污染分支。回退时可以只回退对话，也可以把那之后的文件改动一起撤销：
 
 ```bash
-myhand -c                      # 进入交互模式
-myhand> /rewind 3 both         # 回退对话到第 3 轮并恢复该轮之后的文件改动
+myhand -c
+myhand> /rewind 3 both
 ```
 
-Web 的「回退」勾选「同时恢复文件」等价于 `what="both"`；不勾选只裁 transcript。
+网页里的「回退」勾选「同时恢复文件」效果相同；不勾选就只回退对话。
 
 ---
 
 ## 配置教程
 
-### 配置来源与优先级
+### 配置放在哪里、谁优先
 
-从低到高依次合并：
+同一项设置可能出现在多个地方，按下面的顺序生效（后面的覆盖前面的）：
 
 1. 内置默认值
-2. 用户级 `~/.myhand/config.json`（或 `$MYHAND_HOME/config.json`）
-3. 项目级 `myhand.json`（当前工作目录，建议只看不提交）
+2. 用户配置 `~/.myhand/config.json`（或 `$MYHAND_HOME/config.json`）
+3. 当前目录的 `myhand.json`（本地项目配置，不要提交到仓库）
 4. `MYHAND_*` 环境变量
-5. CLI 参数（`--model`、`--api-base`、`--effort`、`--max-cost` 等）
+5. 命令行参数，例如 `--model`、`--max-cost`
 
-API key 推荐只放在环境变量中：配置文件里写 `"api_key_env": "MYHAND_API_KEY"`，不要把密钥写进 `api_key` 字段。`api_key_env` 只接受环境变量名，填错会拒绝且不会回显内容。
-
-可直接复制 [`config.example.json`](config.example.json) 为 `~/.myhand/config.json` 再按服务修改。
+密钥建议只放在环境变量里：配置文件写 `"api_key_env": "MYHAND_API_KEY"`，不要把密钥本身写进 `api_key`。可以先复制 [`config.example.json`](config.example.json) 作为用户配置，再改成自己的服务。
 
 ### 常用配置项
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `provider` | `chat` | `chat`（OpenAI 兼容 Chat Completions）或 `anthropic`（Anthropic Messages） |
-| `base_url` | DeepSeek | 服务地址；本地 `localhost` / `127.0.0.1` 不要求 API key |
-| `model` | `deepseek-flash` | 模型 ID |
+| `provider` | `chat` | 接口类型：`chat`（OpenAI 兼容）或 `anthropic` |
+| `base_url` | DeepSeek | 服务地址；本地 `localhost` / `127.0.0.1` 不要求密钥 |
+| `model` | `deepseek-flash` | 模型名称 |
 | `api_key_env` | `MYHAND_API_KEY` | 存放密钥的环境变量名 |
-| `max_turns` | `1000` | 单次任务的轮数上限 |
-| `max_cost_usd` | `null` | 成本上限（USD，正数或 `null`=不设置）；需配置 `pricing`，否则会明确提示无法核算成本 |
-| `pricing` | `{}` | 每百万 token 价格：`input`、`cached`、`output`、`cache_write` |
-| `bash_timeout_s` | `120` | 单条 bash 命令超时（秒） |
-| `output_max_chars` | `40000` | 终端显示的最大输出字符数，完整输出仍落盘 |
-| `stall_timeout_s` | `300` | 流式请求无数据多久判定 stall 并重试 |
-| `request_max_retries` / `stream_max_retries` | `4` / `5` | 请求层与流式层重试上限；429/408/5xx/529/网络抖动可重试，401/403/400/422 不重试 |
-| `retry_base_s` / `retry_budget_s` | `0.2` / `null` | 退避基数、累计重试等待预算（秒） |
-| `unbounded_connection_retries` | `true` | 连接建立前不限次数重试 |
-| `cache_keepalive_s` / `cache_keepalive_max` | `240` / `null` | bash 执行期间刷新 Anthropic prompt cache 的间隔与次数上限 |
-| `reasoning_effort` | `high` | `none/off/low/medium/high/xhigh/max` |
-| `reasoning_summary`、`service_tier`、`max_output_tokens` | `null` | 请求级控制字段 |
-| `parallel_tool_calls` / `keep_reasoning_items` / `send_reasoning` | `true` / `true` / `auto` | 工具并行与推理内容往返策略 |
-| `request_extra` | `{}` | 原样附加到请求体的字段 |
-| `prompt_cache_key` / `progress_updates` | `true` / `false` | 缓存键；开启后 bash 需要简短 `description` 作为进度描述 |
-| `image_max_bytes` | `4000000` | 单张图片发送上限（字节） |
-| `context_window` | `null` | 模型上下文窗口，meter 会显示占用 |
-| `compaction` | 见示例 | 滚动摘要：`enabled`、`threshold_tokens`、`reserve_tokens`、`keep_recent_tokens` |
-| `shell_environment_policy` | 见示例 | 传给 bash 的环境变量过滤策略（`inherit` / `ignore_default_excludes` / `exclude`） |
-| `workdir` | 当前目录 | 文件快照追踪的工作目录 |
+| `max_turns` | `1000` | 一次任务最多跑多少轮 |
+| `max_cost_usd` | `null` | 单次任务的费用上限（美元，留空不限制）；要生效需填写 `pricing` |
+| `pricing` | `{}` | 每百万 token 的价格：`input`、`cached`、`output`、`cache_write` |
+| `bash_timeout_s` | `120` | 单条命令的超时秒数 |
+| `output_max_chars` | `40000` | 界面最多显示多少字符，完整输出仍会保存 |
+| `stall_timeout_s` | `300` | 模型多久没有返回内容就重新请求 |
+| `request_max_retries` / `stream_max_retries` | `4` / `5` | 网络波动或限流时的重试次数 |
+| `retry_base_s` / `retry_budget_s` | `0.2` / `null` | 重试间隔基数、累计重试等待上限（秒） |
+| `unbounded_connection_retries` | `true` | 连接失败时是否持续重试直到连上 |
+| `cache_keepalive_s` / `cache_keepalive_max` | `240` / `null` | 长命令执行期间保持缓存有效的间隔与次数上限 |
+| `reasoning_effort` | `high` | 思考强度：`none/off/low/medium/high/xhigh/max` |
+| `reasoning_summary`、`service_tier`、`max_output_tokens` | `null` | 模型服务的额外请求参数 |
+| `parallel_tool_calls` / `keep_reasoning_items` / `send_reasoning` | `true` / `true` / `auto` | 工具并发与思考内容保留策略 |
+| `request_extra` | `{}` | 需要随请求原样发送的其他字段 |
+| `prompt_cache_key` / `progress_updates` | `true` / `false` | 缓存标识；开启后命令需要写简短说明作为进度提示 |
+| `image_max_bytes` | `4000000` | 单张图片最大字节数 |
+| `context_window` | `null` | 模型上下文窗口大小，填写后状态条会显示占用比例 |
+| `compaction` | 见示例 | 上下文过长时自动做滚动摘要的阈值与保留长度 |
+| `shell_environment_policy` | 见示例 | 控制哪些环境变量可以传给 `bash` |
+| `workdir` | 当前目录 | 文件快照追踪的目录 |
 
-### 环境变量速查
+### 环境变量
 
-`MYHAND_CONFIG`（指定配置文件）、`MYHAND_HOME`（用户数据目录）、`MYHAND_API_KEY`（默认密钥变量）、`MYHAND_PROVIDER`、`MYHAND_BASE_URL`、`MYHAND_MODEL`、`MYHAND_API_KEY_ENV`、`MYHAND_MAX_COST_USD`、`MYHAND_MAX_TURNS`、`MYHAND_REASONING_EFFORT`（见 `config.py` 的 `env_fields` 全表）、`MYHAND_TUI=0`（关闭 TUI）、`MYHAND_WEB_IDLE_S`（后台 Web 空闲退出秒数，默认 600）。
+常用：`MYHAND_API_KEY`（默认密钥变量）、`MYHAND_HOME`（数据目录）、`MYHAND_CONFIG`（指定配置文件）、`MYHAND_MODEL`、`MYHAND_BASE_URL`、`MYHAND_PROVIDER`、`MYHAND_MAX_COST_USD`、`MYHAND_TUI=0`（关闭全屏终端界面）、`MYHAND_WEB_IDLE_S`（后台网页空闲退出秒数，默认 600）。完整列表见 `src/myhand/config.py`。
 
-### Anthropic Messages 示例
+### Anthropic 接口示例
 
 ```json
 {
@@ -252,15 +243,15 @@ API key 推荐只放在环境变量中：配置文件里写 `"api_key_env": "MYH
 }
 ```
 
-会话中可用 `/model <名称> --provider anthropic` 切换协议；transcript 存中立 internal items，切换时按 provider 转换 wire 格式并清理不兼容的推理字段。
+会话中可以用 `/model <名称> --provider anthropic` 切换服务，已有对话记录会自动转换，不用手动处理。
 
-### 成本上限与界面设置
+### 费用上限
 
-Web「设置 → 通用」中的成本上限会写入 `~/.myhand/config.json`，立即作用于已打开和新会话；终端 `/budget 0.5` 设置、`/budget off` 取消；`myhand status` 显示当前上限与 pricing 状态。未配置 `pricing` 时不会静默放行，而是以 `max_cost` 停止并说明过去花费未知、需新建会话。
+可以在网页「设置 → 通用」填一个美元金额，留空表示不限制；终端里用 `/budget 0.5` 设置、`/budget off` 取消；`myhand status` 查看当前设置。达到上限时任务会停在 `max_cost` 并说明原因。如果没填 `pricing`，MyHand 无法估算已花费用，会明确提示而不是继续跑。
 
-### Hooks（仅用户级配置）
+### 自定义检查（Hooks）
 
-只能在 `~/.myhand/config.json` 配置，绝不受项目仓库影响：
+只从用户配置 `~/.myhand/config.json` 读取，项目仓库里的配置不会影响它：
 
 ```json
 {
@@ -271,30 +262,29 @@ Web「设置 → 通用」中的成本上限会写入 `~/.myhand/config.json`，
 }
 ```
 
-每个 hook 从 stdin 收到 JSON 事件；`pre_bash` 非零退出会拒绝该命令并把输出作为拒绝原因返回给模型；`post_bash` 只观察，不影响任务。
+`pre_bash` 在命令执行前运行，返回非零就会拦下这条命令，并把输出告诉模型；`post_bash` 只做记录，不影响任务。
 
 ---
 
-## 安全与信任边界
+## 安全说明
 
-- **无沙箱、无逐命令审批**：`bash` 始终以你的用户权限运行。请只在你信任的目录中运行，并自行审查命令。
-- **目录信任**：按 git 仓库根记录在 `~/.myhand/config.json` 的 `projects` 中；`AGENTS.md` / `CLAUDE.md` 只在明确信任后注入，检查目录不会执行仓库代码或 git hooks。
-- **路径边界**：`runtime/safepath.py` 逐级 `lstat` 拒绝路径穿越与符号链接；Web 文件预览限制在工作目录、会话目录与临时目录内，HTML/SVG 只在 CSP `sandbox` 下打开。
-- **环境变量隔离**：`shell_environment_policy` 可排除 `*KEY*` / `*SECRET*` / `*TOKEN*` 等变量。
-- **密钥与本地数据不上传**：见 [`.gitignore`](.gitignore)——`config.json`、`myhand.json`、`.env*`、`*.key`/`*.pem`、`auth.json`、`web.json`、`*.sqlite3`、`.myhand/`、`/docs/` 均被忽略。
-- **transcript 如实记录**：不脱敏；包含用户任务、模型回复、命令与输出、harness meter，请避免在任务里粘贴敏感信息。
+- **没有沙箱，也不会逐条弹窗确认**：命令以你的用户权限直接执行，请只在信任的目录里运行，并留意模型给出的命令。
+- **目录信任**：`AGENTS.md` / `CLAUDE.md` 这类项目说明，只在你明确信任该目录后才加载；首次打开项目时界面会询问。
+- **路径与预览隔离**：网页查看文件只在工作目录、会话目录和临时目录范围内进行；网页预览不会执行模型写的脚本。
+- **密钥与本地数据不上传**：`.gitignore` 已排除配置文件、密钥、本地数据库、会话数据以及 `docs/`。
+- **对话记录不脱敏**：`transcript.json` 会如实保存任务、回复、命令和输出，请避免在任务里粘贴敏感信息。
 
 ---
 
-## CLI 命令速查
+## 命令速查
 
 ```bash
 myhand sessions [list|export|rm] [ID] [--all] [--html] [-o FILE] [-y]
 myhand skills
 myhand status
 myhand doctor
-myhand check                       # 真实调用当前 provider 做连通性检查
-myhand stats [--days 7] [--by-model]  # MyHand 与本地 Codex / Claude Code 日志统计
+myhand check                       # 用当前配置实际请求一次模型服务
+myhand stats [--days 7] [--by-model]  # 统计 MyHand 与本机 Codex / Claude Code 用量
 myhand trace [ID] [--request N] [--compactions] [--verify]
 myhand mcp [list|add|remove|tools|call]
 myhand gc [--days 30] [--dry-run]
@@ -302,24 +292,23 @@ myhand web [--port 0] [--no-open] [--json] [--background]
 myhand update
 ```
 
-公共参数（可放在子命令前后）：`--provider`、`--config`、`--session`、`--workdir`、`--model`、`--base-url` / `--api-base`、`--api-key-env`、`--effort`、`--max-turns`、`--max-cost`、`--stall-timeout`、`--cache-keepalive`。
+常用公共参数（可放在子命令前后）：`--provider`、`--config`、`--session`、`--workdir`、`--model`、`--base-url` / `--api-base`、`--api-key-env`、`--effort`、`--max-turns`、`--max-cost`、`--stall-timeout`、`--cache-keepalive`。
 
 ---
 
 ## 开发与测试
 
-runtime 层（`src/myhand/runtime/`）保持 stdlib-only、Python 3.13；外部依赖仅在人类界面层（当前实际零第三方运行时依赖）。
+核心逻辑在 `src/myhand/runtime/`，只依赖 Python 标准库；无需安装额外的运行时第三方包。
 
 ```bash
 uv sync --extra dev
 uv run --no-sync pyflakes src tests .github/scripts
-uv run --no-sync python -I -c "import sys; sys.path.insert(0, 'src/myhand/runtime'); import agent, providers"
 uv run pytest -q
 uv run python .github/scripts/ci.py shards 1   # CI 分片（1..3）
 uv build --wheel
 ```
 
-测试使用 `tests/fakes.py` 提供的本地 HTTP/SSE 假模型服务，全程离线，不读真实聊天记录、凭据或外部 API。`tests/conftest.py` 自动隔离 `MYHAND_HOME`，快照仓库不会写进用户真实主目录。
+测试使用本地假模型服务，全程离线，不读取真实聊天记录、密钥，也不调用外部 API；测试时会自动隔离用户数据目录。
 
 ---
 
@@ -327,23 +316,17 @@ uv build --wheel
 
 ```text
 myhand/
-├── README.md              # 本文件（公开使用与配置教程）
+├── README.md              # 使用与配置说明
 ├── config.example.json    # 配置模板
 ├── pyproject.toml
 ├── .gitignore             # 忽略本地文档、配置与密钥
 ├── src/myhand/
-│   ├── cli.py / repl.py / tui.py / commands.py
+│   ├── cli.py / repl.py / tui.py / commands.py     # 命令行与交互入口
 │   ├── config.py / settings.py / trust.py / hooks.py / skills.py / mcp.py
-│   ├── server.py / daemon.py / workbench.py / workbench_state.py
-│   ├── web/               # 原生 JS/CSS 工作台与终端模拟器
-│   └── runtime/           # stdlib-only：agent、providers、snapshots、compaction 等
-├── desktop/               # Electron 薄壳
-├── tests/                 # 离线假模型测试
+│   ├── server.py / daemon.py / workbench.py        # 本地网页服务
+│   ├── web/                                        # 网页界面资源
+│   └── runtime/                                    # Agent 主循环、模型协议、快照等
+├── desktop/               # 桌面窗口
+├── tests/                 # 离线测试
 └── docs/                  # 本地工作记录（不上传）
 ```
-
----
-
-## 兼容性说明
-
-MyHand 对齐 FreeHand 的工具契约、上下文语义与运行边界：模型侧仅暴露 `bash` 一个工具，支持 OpenAI 兼容 Chat Completions 与 Anthropic Messages 两种协议及会话内切换；MCP、skills 与项目命令通过 CLI、文本清单和 `bash` 集成。内置流式取消与 stall 看门狗、分层重试与 400 后上下文修复、滚动摘要与缓存保活、私有 git 快照与真回退、信任边界与 hooks、CLI/Web/TUI 界面、请求追踪与用量统计。
