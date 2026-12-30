@@ -29,7 +29,7 @@
 环境要求：Python 3.13、[`uv`](https://docs.astral.sh/uv/)、可用的 OpenAI 兼容或 Anthropic Messages API（本地模型服务也可以）。
 
 ```bash
-git clone <your-repo-url> myhand
+git clone https://github.com/realyyh1200/myhand.git myhand
 cd myhand
 uv sync --extra dev
 
