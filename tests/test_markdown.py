@@ -20,7 +20,12 @@ def render(text: str) -> str:
         "process.stdout.write(JSON.stringify(m.renderMarkdown(process.argv[2])));"
     )
     result = subprocess.run(
-        [NODE, "-e", script, str(MD_JS), text], capture_output=True, text=True, check=True, timeout=10
+        [NODE, "-e", script, str(MD_JS), text],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=10,
     )
     return json.loads(result.stdout)
 

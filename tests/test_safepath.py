@@ -49,10 +49,10 @@ def test_check_within_refuses_link_or_reparse_point_in_parent(tmp_path, monkeypa
     root.mkdir()
     real_lstat = os.lstat
 
-    def fake_lstat(path):
-        if Path(path) == root / "sub":
+    def fake_lstat(path, *args, **kwargs):
+        if not isinstance(path, int) and Path(path) == root / "sub":
             return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_reparse_tag=0xA000000C)
-        return real_lstat(path)
+        return real_lstat(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "lstat", fake_lstat)
     with pytest.raises(OutsideRoot):
