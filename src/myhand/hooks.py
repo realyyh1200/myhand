@@ -19,7 +19,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .runtime.agent import find_bash
+from .runtime.agent import NO_BASH, find_bash
+from .runtime.osutil import bash_argv, bash_env
 from .settings import load_settings
 
 DEFAULT_TIMEOUT_S = 15.0
@@ -68,9 +69,11 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float, cwd
     if os.name == "nt":
         shell = find_bash()
         if not shell:
-            raise OSError("git bash is required to run hooks on Windows")
-        argv: str | list[str] = [shell, "-lc", command]
+            raise OSError(f"git bash is required to run hooks on Windows: {NO_BASH}")
+        env = bash_env(dict(os.environ))
+        argv: str | list[str] = bash_argv(shell, command, env)
     else:
+        env = dict(os.environ)
         argv = command
     body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -79,7 +82,7 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float, cwd
         done = subprocess.run(
             argv,
             shell=os.name != "nt",
-            env=dict(os.environ),
+            env=env,
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,

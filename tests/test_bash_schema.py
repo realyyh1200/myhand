@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -87,3 +90,59 @@ def test_cli_headless_uses_headless_schema_and_repl_uses_interactive(
         assert set(server.requests[1]["tools"][0]["function"]["parameters"]["required"]) == {"command", "description"}
     finally:
         server.close()
+
+
+def test_find_bash_rejects_wsl_launcher_and_honors_override(monkeypatch, tmp_path):
+    from myhand.runtime import osutil
+
+    monkeypatch.setattr(osutil, "WINDOWS", True)
+    fake = tmp_path / "bash.exe"
+    fake.write_bytes(b"")
+    monkeypatch.setenv(osutil.BASH_ENV, str(fake))
+    assert osutil.find_bash() == str(fake)
+
+    monkeypatch.setenv(osutil.BASH_ENV, r"C:\Windows\System32\bash.exe")
+    assert osutil.find_bash() is None
+
+    monkeypatch.setenv(osutil.BASH_ENV, str(tmp_path / "missing.exe"))
+    assert osutil.find_bash() is None
+
+
+def test_bash_env_and_argv_guard_windows_quirks(monkeypatch):
+    from myhand.runtime import osutil
+
+    monkeypatch.setattr(osutil, "WINDOWS", True)
+    assert osutil.bash_env({})["CHERE_INVOKING"] == "1"
+    env = osutil.bash_env({})
+    argv = osutil.bash_argv("bash.exe", "echo ok", env)
+    assert argv == ["bash.exe", "-lc", osutil._EVAL]
+    assert env[osutil.COMMAND_ENV] == "echo ok"
+
+    long_env = osutil.bash_env({})
+    command = "echo " + "a" * 31000
+    argv = osutil.bash_argv("bash.exe", command, long_env)
+    assert argv[:2] == ["bash.exe", "-lc"]
+    path = Path(long_env[osutil.COMMAND_ENV + "_FILE"])
+    try:
+        assert path.read_text(encoding="utf-8") == command
+    finally:
+        path.unlink(missing_ok=True)
+
+    monkeypatch.setattr(osutil, "WINDOWS", False)
+    assert osutil.bash_env({}) == {}
+    assert osutil.bash_argv("bash", "echo ok", {}) == ["bash", "-lc", "echo ok"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git Bash is only available on Windows")
+def test_windows_git_bash_preserves_backslashes_and_cwd(tmp_path):
+    from myhand.runtime import osutil
+
+    shell = osutil.find_bash()
+    assert shell, osutil.NO_BASH
+    env = osutil.bash_env(dict(os.environ))
+    argv = osutil.bash_argv(shell, "printf '%s|%s\\n' \"$(pwd -W)\" 'a\\\\b'", env)
+    done = subprocess.run(argv, cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    cwd, literal = done.stdout.strip().split("|")
+    assert Path(cwd).resolve() == tmp_path.resolve()
+    assert literal == r"a\\b"

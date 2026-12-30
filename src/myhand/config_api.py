@@ -53,10 +53,7 @@ ALLOWED = STR_FIELDS | NUM_FIELDS | BOOL_FIELDS | OBJ_FIELDS
 
 def prerequisites() -> dict[str, Any]:
     """Report the local runtime requirements for running bash commands."""
-    try:
-        bash = find_bash()
-    except RuntimeError:
-        bash = None
+    bash = find_bash()
     return {
         "bash": bool(bash),
         "bash_path": bash,

@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -23,7 +22,7 @@ try:
     from . import compaction
     from .calltrace import CallTrace, ContentTrace, Journal, RequestTrace, trace_dir
     from .images import inline_images, strip_images
-    from .osutil import SessionLock
+    from .osutil import NO_BASH, SessionLock, bash_argv, bash_env, find_bash, popen
     from .progress import PROMPT as PROGRESS_PROMPT
     from .progress import Reminder
     from .providers import (
@@ -42,7 +41,7 @@ except ImportError:
     import compaction
     from calltrace import CallTrace, ContentTrace, Journal, RequestTrace, trace_dir
     from images import inline_images, strip_images
-    from osutil import SessionLock
+    from osutil import NO_BASH, SessionLock, bash_argv, bash_env, find_bash, popen
     from progress import PROMPT as PROGRESS_PROMPT
     from progress import Reminder
     from providers import (
@@ -71,17 +70,6 @@ def now() -> float:
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def find_bash() -> str:
-    found = shutil.which("bash")
-    if found:
-        return found
-    # Git for Windows installs bash outside PATH in some environments.
-    for candidate in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
-        if os.path.isfile(candidate):
-            return candidate
-    raise RuntimeError("bash not found; install Git for Windows or add bash to PATH")
 
 
 def kill_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -118,6 +106,8 @@ def tool_specs(user: str | None = None, *, interactive: bool = True) -> list[dic
                     f"以 {name} 用户身份在配置的工作目录执行 bash 命令（bash -lc）。返回合并后的 stdout/stderr 与退出码；"
                     "超过 timeout_s 秒会杀掉整个进程组（默认值见配置）。"
                     "需要持续运行的任务请后台启动并把输出写到日志：nohup CMD > LOG 2>&1 & 之后再看 LOG。"
+                    + ("在 Windows 上命令在 Git Bash 中运行，请使用 bash/POSIX 语法与路径；需要原生 Windows 工具时显式调用 powershell.exe 或 cmd.exe。"
+                       if os.name == "nt" else "")
                 ),
                 "parameters": {
                     "type": "object",
@@ -914,6 +904,8 @@ class Agent:
             if refusal is not None:
                 return f"[pre_bash refused] {refusal}"
         shell = find_bash()
+        if not shell:
+            return f"bash: {NO_BASH}; the command was not run"
         outputs_dir = self.session / "log" / "outputs"
         outputs_dir.mkdir(parents=True, exist_ok=True)
         self.meta["bash_calls"] += 1
@@ -922,12 +914,14 @@ class Agent:
         if self.observer:
             self.observer("tool_start", {"command": command})
         started = now()
-        proc = subprocess.Popen(
-            [shell, "-lc", command],
+        env = bash_env(filter_env(dict(os.environ), self.shell_env_policy))
+        argv = bash_argv(shell, command, env)
+        proc = popen(
+            argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
-            env=filter_env(dict(os.environ), self.shell_env_policy),
+            cwd=str(self.workdir) if self.workdir else None,
+            env=env,
         )
         self._proc = proc
         killed = False

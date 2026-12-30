@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .runtime.agent import find_bash, kill_tree
+from .runtime.osutil import bash_argv, bash_env, popen
 from .runtime.shellenv import filter_env
 
 SKIP_DIRS = {
@@ -160,14 +161,14 @@ def run_shell(
         shell = find_bash()
     except RuntimeError as exc:
         return 127, str(exc)
-    env = filter_env(dict(os.environ), shell_env_policy)
-    proc = subprocess.Popen(
-        [shell, "-lc", command],
+    env = bash_env(filter_env(dict(os.environ), shell_env_policy))
+    argv = bash_argv(shell, command, env)
+    proc = popen(
+        argv,
         cwd=str(cwd) if cwd else None,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
         env=env,
     )
     if on_start:
