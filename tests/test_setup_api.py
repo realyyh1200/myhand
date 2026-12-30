@@ -168,3 +168,37 @@ def test_display_items_strips_legacy_context_prefix():
     assert shown[0]["content"] == "当前在哪个目录下"
     assert shown[1] is items[1]
     assert items[0]["content"] == legacy
+
+
+def test_session_title_rules():
+    from myhand.server import NEW_SESSION_TITLE, session_title
+
+    assert session_title([]) == NEW_SESSION_TITLE
+    assert session_title([{"role": "assistant", "content": "hi"}]) == NEW_SESSION_TITLE
+    context = "<context>\n<environment>\ncwd: C:\\Users\\yyh\n</environment>\n</context>\n\n"
+    items = [{"role": "user", "content": context + "当前在哪个目录下\n第二行"}, {"role": "assistant", "content": "ok"}]
+    assert session_title(items) == "当前在哪个目录下"
+    assert "context" not in session_title(items)
+    assert session_title(items, explicit="我命名的会话") == "我命名的会话"
+    assert session_title([{"role": "user", "content": "word " * 40}]) .endswith("…")
+
+
+def test_api_sessions_show_human_titles(server):
+    model, _httpd, token, base, _tmp = server
+    request(base, token, "/api/config", "POST", {
+        "provider": "chat", "base_url": model.url, "model": "fake-model",
+        "api_key": "sk-title", "request_timeout_s": 30,
+    })
+    sessions = request(base, token, "/api/sessions")[1]["sessions"]
+    sid = sessions[0]["id"]
+    assert sessions[0]["title"] == "新建会话"
+
+    request(base, token, "/api/send", "POST", {"session": sid, "text": "当前在哪个目录下"})
+    deadline = time.time() + 10
+    while not model.requests and time.time() < deadline:
+        time.sleep(0.02)
+    assert model.requests
+    sessions = request(base, token, "/api/sessions")[1]["sessions"]
+    titles = [s["title"] for s in sessions]
+    assert "当前在哪个目录下" in titles
+    assert all("<context>" not in t and sid not in t for t in titles)

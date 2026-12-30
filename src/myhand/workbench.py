@@ -139,13 +139,16 @@ class Workbench:
         return {"terminals": terms}
 
     def _tasks(self) -> dict[str, Any]:
+        from .server import session_title
+
         rows: list[dict[str, Any]] = []
         for sid, session in list(self.hub.sessions.items()):
             ctrl = session.controller
+            state = session.state()
             rows.append({
                 "id": sid, "running": bool(ctrl and ctrl.running),
-                "title": session.state().get("meta", {}).get("title") or "(untitled)",
-                "turn": session.state().get("meta", {}).get("turn", 0),
+                "title": state.get("title") or session_title(state.get("items"), state.get("meta", {}).get("title", "")),
+                "turn": state.get("meta", {}).get("turn", 0),
             })
         return {"tasks": rows}
 

@@ -303,7 +303,8 @@ async function refreshSessions(preferred, forceOpen = false) {
   const historyGroup = el('optgroup');
   historyGroup.label = '历史会话（点击继续）';
   for (const s of sessions) {
-    const opt = el('option', '', s.open ? s.id : `${s.id} · turn ${s.turn || 0}`);
+    const label = s.title || s.meta?.title || window.MyHandI18n.t('new.chat');
+    const opt = el('option', '', s.open ? label : `${label} · turn ${s.turn || 0}`);
     opt.value = s.id;
     (s.open ? openGroup : historyGroup).appendChild(opt);
   }

@@ -162,12 +162,19 @@
       const map = this.state.get(`myhand.${name}`, {}) || {};
       return Boolean(map[sid]);
     }
+    sessionLabel(s) {
+      return s.title || s.meta?.title || window.MyHandI18n.t('new.chat');
+    }
     async refreshSidebar() {
       try {
         const data = await this.api('/api/sessions');
         this.sessions = data.sessions || [];
       } catch (err) { this.toast(err.message); return; }
       this.drawSidebar();
+      const select = document.getElementById('session');
+      const current = this.sessions.find((s) => s.id === this.sid);
+      const opt = select && current && select.querySelector(`option[value="${this.sid}"]`);
+      if (opt) opt.textContent = this.sessionLabel(current);
     }
     drawSidebar() {
       const nav = this.nav;
@@ -219,8 +226,9 @@
       const box = el('div', 'wb-rows');
       for (const s of items) {
         const row = el('div', 'wb-row' + (s.id === this.sid ? ' active' : ''));
-        const btn = el('button', 'wb-row-title', s.meta?.title || s.id);
-        btn.type = 'button'; btn.title = s.id;
+        const label = this.sessionLabel(s);
+        const btn = el('button', 'wb-row-title', label);
+        btn.type = 'button'; btn.title = label;
         btn.onclick = () => this.onSession(s.id);
         row.appendChild(btn);
         if (s.running) row.appendChild(el('span', 'wb-running', '●'));
@@ -267,8 +275,11 @@
       this.activityBtn.classList.remove('unseen');
       this.openOverlay('动态', (body) => {
         const list = el('div', 'wb-activity-list');
+        const byId = new Map(this.sessions.map((s) => [s.id, s]));
         for (const sid of this.activity) {
-          const b = el('button', 'wb-menu-item', sid); b.type = 'button';
+          const s = byId.get(sid);
+          const label = s ? this.sessionLabel(s) : window.MyHandI18n.t('new.chat');
+          const b = el('button', 'wb-menu-item', label); b.type = 'button';
           b.onclick = () => { this.closeOverlay(); this.onSession(sid); };
           list.appendChild(b);
         }
@@ -440,8 +451,8 @@
         const search = async () => {
           const q = input.value.trim();
           const local = [
-            ...this.sessions.filter((s) => !q || s.id.toLowerCase().includes(q.toLowerCase()))
-              .map((s) => ({ title: s.meta?.title || s.id, sub: '会话', run: () => this.onSession(s.id) })),
+            ...this.sessions.filter((s) => !q || this.sessionLabel(s).toLowerCase().includes(q.toLowerCase()))
+              .map((s) => ({ title: this.sessionLabel(s), sub: '会话', run: () => this.onSession(s.id) })),
             ...this.commands.filter((c) => !q || c.name.includes(q.toLowerCase()))
               .slice(0, 8).map((c) => ({ title: c.name, sub: c.about, run: () => { this.prompt.value = c.name + ' '; this.prompt.focus(); } })),
           ];

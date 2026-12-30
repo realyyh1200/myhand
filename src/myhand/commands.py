@@ -138,18 +138,20 @@ def session_info(path: Path) -> dict[str, Any]:
             meta = loaded
     except (OSError, ValueError):
         pass
-    title = ""
+    from .server import session_title
+
+    items: list[dict[str, Any]] = []
     try:
-        items = json.loads((path / "transcript.json").read_text(encoding="utf-8"))
-        if isinstance(items, list):
-            title = next((str(i.get("content") or "") for i in items if i.get("role") == "user"), "")
+        loaded = json.loads((path / "transcript.json").read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            items = loaded
     except (OSError, ValueError):
         pass
     return {
         "id": path.name,
         "updated": path.stat().st_mtime,
         "meta": meta,
-        "title": title.strip().splitlines()[0][:70] if title.strip() else "(untitled)",
+        "title": session_title(items, meta.get("title", "")),
     }
 
 

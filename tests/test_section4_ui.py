@@ -359,6 +359,21 @@ def test_web_hides_injected_context_block():
     assert "window.myhandDisplayContent" in state
     assert "window.myhandDisplayContent(item.content)" in app
     assert "window.myhandDisplayContent(item.content)" in timeline
+
+
+def test_web_session_labels_use_titles_not_ids():
+    web = ROOT / "src" / "myhand" / "web"
+    workbench = (web / "workbench.js").read_text(encoding="utf-8")
+    app = (web / "app.js").read_text(encoding="utf-8")
+    assert "sessionLabel(s)" in workbench
+    assert "s.title || s.meta?.title || window.MyHandI18n.t('new.chat')" in app
+    assert "el('button', 'wb-row-title', s.meta?.title || s.id)" not in workbench
+    assert "el('option', '', s.open ? s.id : `${s.id} · turn ${s.turn || 0}`)" not in app
+    node = __import__("shutil").which("node")
+    if node:
+        for script in ("workbench.js", "app.js"):
+            result = subprocess.run([node, "--check", str(web / script)], capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
     node = __import__("shutil").which("node")
     if node:
         script = (

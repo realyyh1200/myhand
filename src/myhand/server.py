@@ -50,6 +50,7 @@ PUBLIC_STATIC = {p for p in STATIC_FILES if p not in ("/", "/index.html")} | {"/
 SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 EXT_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 CONTEXT_END = "\n</context>\n\n"
+NEW_SESSION_TITLE = "新建会话"
 
 
 def display_items(items: list[dict[str, Any]], context_prefix: str = "") -> list[dict[str, Any]]:
@@ -72,6 +73,33 @@ def display_items(items: list[dict[str, Any]], context_prefix: str = "") -> list
     shown = dict(first)
     shown["content"] = visible
     return [shown, *items[1:]]
+
+
+def clip_title(line: str, limit: int = 80) -> str:
+    """End an overlong first line at a word with an ellipsis."""
+    if len(line) <= limit:
+        return line
+    cut = line[:limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def session_title(items: list[dict[str, Any]] | None, explicit: str = "") -> str:
+    """Human-facing title: explicit rename, else the person's first words, else '新建会话'."""
+    if explicit and explicit.strip():
+        return explicit.strip()
+    for item in items or []:
+        if item.get("role") != "user":
+            continue
+        content = item.get("content")
+        text = content if isinstance(content, str) else ""
+        # The injected context block precedes the person's first words in the transcript.
+        text = text.rsplit("</context>", 1)[-1].strip()
+        if text:
+            return clip_title(text.splitlines()[0].strip())
+    return NEW_SESSION_TITLE
 
 
 class Session:
@@ -112,6 +140,7 @@ class Session:
             "id": self.id,
             "running": self.controller.running,
             "meta": dict(agent.meta),
+            "title": session_title(agent.items, agent.meta.get("title", "")),
             "items": display_items(agent.items, agent.context_prefix),
             "transcript_path": str(agent.transcript_path),
         }
@@ -264,10 +293,25 @@ class Hub:
             except (OSError, ValueError):
                 meta = {}
             updated = 0.0
+            items: list[dict[str, Any]] = []
             for candidate in (transcript, last_good):
-                if candidate.exists():
-                    updated = max(updated, candidate.stat().st_mtime)
-            found.append({"id": path.name, "turn": meta.get("turn", 0), "updated": updated})
+                if not candidate.exists():
+                    continue
+                updated = max(updated, candidate.stat().st_mtime)
+                if not items:
+                    try:
+                        loaded = json.loads(candidate.read_text(encoding="utf-8"))
+                        if isinstance(loaded, list):
+                            items = loaded
+                    except (OSError, ValueError):
+                        pass
+            found.append({
+                "id": path.name,
+                "turn": meta.get("turn", 0),
+                "updated": updated,
+                "title": session_title(items, meta.get("title", "")),
+                "meta": meta,
+            })
         found.sort(key=lambda item: item["updated"], reverse=True)
         return found
 
