@@ -48,14 +48,14 @@
         <div class="composer">
           <textarea id="prompt" rows="2" placeholder="给 MyHand 一个任务，例如：列出当前目录文件（/ 命令，@ 文件，! 本地命令）"></textarea>
           <div class="composer-actions">
+            <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden multiple>
+            <button id="image-btn" class="btn btn-subtle" type="button" title="上传图片（PNG/JPEG/GIF/WebP，最大 4 MB）">🖼 图片</button>
+            <span class="composer-spacer"></span>
+            <button id="interrupt" class="btn btn-danger" type="button" disabled>停止</button>
             <button id="model-picker" class="model-picker" type="button"
                     title="切换当前会话模型（输入 /model 也可打开）">
               <span id="model-name">模型…</span><span class="model-caret">▾</span>
             </button>
-            <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+J 终端 · Ctrl+K 搜索</span>
-            <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden multiple>
-            <button id="image-btn" class="btn btn-subtle" type="button" title="上传图片（PNG/JPEG/GIF/WebP，最大 4 MB）">🖼 图片</button>
-            <button id="interrupt" class="btn btn-danger" type="button" disabled>停止</button>
             <button id="send" class="btn btn-primary" type="button">发送任务</button>
           </div>
         </div>
@@ -75,7 +75,10 @@
           </div>
         </div>
 
-        <div id="meter" class="meter">turn 0 · ~0 tokens · 0.0s</div>
+        <div class="dock-meta">
+          <div id="meter" class="meter">turn 0 · ~0 tokens · 0.0s</div>
+          <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+J 终端 · Ctrl+K 搜索</span>
+        </div>
       </div>
     </footer>
   </div>

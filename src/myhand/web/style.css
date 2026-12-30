@@ -4,6 +4,7 @@
   --surface: #161c26;
   --surface-2: #1b2330;
   --surface-3: #232d3d;
+  --chip: #212b3a;
   --border: #2a3444;
   --border-soft: #222b39;
   --text: #e8edf5;
@@ -33,6 +34,7 @@
   --surface: #ffffff;
   --surface-2: #f7f9fc;
   --surface-3: #eef2f8;
+  --chip: #e8edf5;
   --border: #dbe2ee;
   --border-soft: #e8edf5;
   --text: #1b2433;
@@ -454,8 +456,9 @@ input:focus, textarea:focus, select:focus {
 
 .composer {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -468,9 +471,9 @@ input:focus, textarea:focus, select:focus {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .composer textarea {
-  flex: 1;
+  width: 100%;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   resize: none;
   border: none;
   background: transparent;
@@ -480,18 +483,19 @@ input:focus, textarea:focus, select:focus {
 }
 .composer textarea:focus { box-shadow: none; }
 .composer textarea::placeholder { color: var(--muted); }
-.composer-actions { display: flex; align-items: center; gap: 8px; }
-.shortcut-hint { font-size: 11px; color: var(--muted); margin-right: 4px; }
+.composer-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.composer-spacer { flex: 1; }
+.shortcut-hint { font-size: 11px; color: var(--muted); white-space: nowrap; }
 
 .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .toolbar-group { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 260px; }
 .toolbar-group input[type="text"] { flex: 1; min-width: 0; padding: 7px 11px; font-size: 13px; }
-.model-picker { display: inline-flex; align-items: center; gap: 6px; max-width: 260px;
-  padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px;
-  background: var(--chip); color: var(--text); font: 12px/1.3 var(--mono);
+.model-picker { display: inline-flex; align-items: center; gap: 6px; max-width: 220px;
+  padding: 6px 10px; border: 1px solid transparent; border-radius: 999px;
+  background: transparent; color: var(--text-soft); font: 12px/1.3 var(--mono);
   cursor: pointer; white-space: nowrap; }
-.model-picker:hover { border-color: var(--accent); color: var(--accent); }
-.model-picker #model-name { overflow: hidden; text-overflow: ellipsis; }
+.model-picker:hover { border-color: var(--border); background: var(--chip); color: var(--accent); }
+.model-picker #model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .model-caret { font-size: 10px; color: var(--muted); }
 .model-picker-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .model-option { display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -513,6 +517,7 @@ input:focus, textarea:focus, select:focus {
 .rewind-group label { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .turn-input { width: 72px; padding: 7px 9px; font-family: var(--mono); font-size: 12px; }
 
+.dock-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .meter {
   font: 11px/1.4 var(--mono);
   color: var(--muted);
@@ -543,7 +548,6 @@ input:focus, textarea:focus, select:focus {
   .messages { padding: 14px; }
   .live-panel { width: calc(100% - 28px); }
   .dock { padding: 10px 14px 12px; }
-  .composer { flex-wrap: wrap; }
   .composer-actions { width: 100%; justify-content: flex-end; }
   .toolbar-group { min-width: 100%; }
   .rewind-group { justify-content: flex-start; }
@@ -613,7 +617,16 @@ input:focus, textarea:focus, select:focus {
 .msg[data-index] { scroll-margin-top: 16px; }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 0 minmax(0, 1fr) auto; }
-  .wb-sidebar { position: absolute; z-index: 40; height: 100%; box-shadow: var(--shadow); }
+  .app { grid-template-columns: min(180px, 24vw) minmax(0, 1fr) auto; }
+  .wb-sidebar { width: 100%; }
+  .topbar { gap: 10px; padding: 10px 14px; }
+  .session-bar > label, .status-badge .label { display: none; }
+  .session-bar select { width: 140px; min-width: 100px; }
+  #new-session { padding: 6px 9px; font-size: 12px; }
   .side-panel.open { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; width: min(380px, 88vw); }
+}
+
+@media (max-width: 720px) {
+  .app { grid-template-columns: 0 minmax(0, 1fr) auto; }
+  .wb-sidebar { display: none; }
 }

@@ -383,6 +383,10 @@ def test_web_model_picker_follows_codex_claude_code_pattern():
     css = (web / "style.css").read_text(encoding="utf-8")
     composer = html.split('class="composer"', 1)[1].split('class="toolbar"', 1)[0]
     assert 'id="model-picker"' in composer
+    assert composer.index('id="model-picker"') > composer.index('id="image-btn"')
+    assert composer.index('id="model-picker"') < composer.index('id="send"')
+    assert 'class="shortcut-hint"' not in composer
+    assert '--chip:' in css
     assert 'id="model-switch"' not in html
     assert "async function openModelPicker()" in app
     assert "async function switchModel(" in app
