@@ -1,0 +1,11 @@
+.fi { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  flex: none; font: 700 9px/1 ui-monospace, SFMono-Regular, Consolas, monospace; border-radius: 4px; }
+.fi-py { color: #4b8bbe; background: rgba(75,139,190,.14); }
+.fi-js, .fi-ts, .fi-jsx, .fi-ts { color: #d8a73a; background: rgba(216,167,58,.14); }
+.fi-json, .fi-yaml, .fi-cfg { color: #9a72c9; background: rgba(154,114,201,.14); }
+.fi-md { color: #4aa3a2; background: rgba(74,163,162,.14); }
+.fi-html, .fi-css { color: #d97468; background: rgba(217,116,104,.14); }
+.fi-sh { color: #5cb874; background: rgba(92,184,116,.14); }
+.fi-img, .fi-svg { color: #c07ab5; background: rgba(192,122,181,.14); }
+.fi-pdf, .fi-db, .fi-data, .fi-arch, .fi-code { color: #7e8fa6; background: rgba(126,143,166,.14); }
+.fi-file { color: var(--muted); background: var(--chip); }

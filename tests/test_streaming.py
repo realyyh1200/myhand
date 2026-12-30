@@ -66,7 +66,8 @@ def test_incomplete_stream_never_writes_transcript(tmp_path):
         status, _ = agent.run("say hi")
 
         assert status == "error"
-        assert events == []
+        # Retry notifications are human-facing control signals, never model text.
+        assert [event for event, _ in events if event == "text"] == []
         items = json.loads(agent.transcript_path.read_text(encoding="utf-8"))
         assert [item["role"] for item in items] == ["user"]
     finally:

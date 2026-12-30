@@ -1,4 +1,4 @@
-"""Programmatic session control: send, interrupt, steer and conversation-only rewind."""
+"""Programmatic session control: send, interrupt, steer, rewind and model switching."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ class Controller:
         self._running = False
         self.last_result: tuple[str, str] | None = None
         self.last_error: BaseException | None = None
+        self.last_restore: dict[str, int] | None = None
         agent.cancel_check = self._is_cancelled
         agent.drain_messages = self._drain_messages
 
@@ -45,6 +46,14 @@ class Controller:
         with self._lock:
             self._queue.append(text.strip())
 
+    def add_user_context(self, text: str) -> None:
+        """Add a user message to the transcript immediately (for `!` local commands)."""
+        if not text.strip() or self._running:
+            raise RuntimeError("controller is busy")
+        self.agent.load_transcript_if_edited()
+        self.agent.items.append({"role": "user", "content": text.strip()})
+        self.agent.save_transcript()
+
     def send(self, text: str) -> tuple[str, str]:
         if self._running:
             raise RuntimeError("controller is busy")
@@ -70,27 +79,106 @@ class Controller:
         thread.start()
         return thread
 
-    def rewind(self, turn: int) -> int:
-        """Conversation-only rewind: truncate the transcript to the end of `turn`.
-
-        Does NOT restore files changed by bash commands; file snapshots are deferred
-        to a later stage. Returns the number of removed transcript items.
-        """
+    def switch_model(
+        self,
+        model: str | None = None,
+        *,
+        provider: str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
+    ) -> dict[str, str]:
+        """Switch model/protocol for this session; rejected while a task is running."""
         if self._running:
             raise RuntimeError("controller is busy")
-        self.agent.load_transcript_if_edited()
-        items = list(self.agent.items)
-        marker = f"[harness] turn {turn} |"
-        index = None
-        for pos, item in enumerate(items):
-            if item.get("role") == "harness" and str(item.get("content", "")).startswith(marker):
-                index = pos
-        if index is None:
-            raise ValueError(f"turn {turn} not found in transcript")
-        self.agent.items = items[: index + 1]
-        self.agent.meta["turn"] = turn
-        self.agent.edited_pending = False
-        self.agent.save_transcript()
-        self.agent.save_last_good(self.agent.items)
-        self.agent.save_meta()
-        return len(items) - len(self.agent.items)
+        return self.agent.switch_model(model, provider=provider, base_url=base_url, api_key=api_key)
+
+    def changes(self, commit: str | None = None, to: str | None = None) -> dict[str, object]:
+        """File changes recorded by the private snapshot store (human UI only)."""
+        if self.agent.snapshots is None:
+            return {"files": [], "from": None, "to": None}
+        return self.agent.snapshots.changes(commit, to)
+
+    def context(self) -> dict[str, object]:
+        """Describe the model's current context without changing it."""
+        from .runtime import compaction
+        agent = self.agent
+        return {
+            "transcript_path": str(agent.transcript_path),
+            "items": len(agent.items),
+            "tokens": compaction.context_tokens(agent),
+            "context_window": agent.context_window,
+            "max_cost_usd": agent.max_cost_usd,
+            "cost_known": bool(agent.meta.get("cost_known", bool(agent.pricing))),
+            "meta": dict(agent.meta),
+            "edited_pending": bool(agent.edited_pending),
+        }
+
+    def rewind_preview(self, turn: int = -1) -> dict[str, object]:
+        if self.agent.snapshots is None:
+            return {"turn": turn, "entries": 0, "available_turns": []}
+        return self.agent.snapshots.rewind_preview(turn)
+
+    def set_max_cost_usd(self, limit: float | None) -> float | None:
+        """Set or clear the session's cost ceiling (None = unlimited)."""
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, (int, float)) or limit <= 0:
+                raise ValueError("max_cost_usd must be a positive number or null")
+            limit = float(limit)
+        if self._running:
+            raise RuntimeError("controller is busy")
+        self.agent.max_cost_usd = limit
+        return limit
+
+    def set_effort(self, effort: str | None) -> str:
+        """Change reasoning effort for the active provider without switching sessions."""
+        if effort is not None and effort not in {"none", "off", "low", "medium", "high", "xhigh", "max"}:
+            raise ValueError(f"invalid effort: {effort!r}")
+        settings = getattr(self.agent.provider, "settings", None)
+        if not isinstance(settings, dict):
+            raise RuntimeError("provider does not support reasoning effort")
+        settings["reasoning_effort"] = effort
+        return effort or "(default)"
+
+    def rewind(self, turn: int, what: str = "conversation") -> int:
+        """Rewind to the end of `turn`.
+
+        `what="conversation"` only truncates the transcript; `what="both"` also
+        restores workdir files from the turn-boundary snapshot. Returns the number
+        of removed transcript items; file restore stats are in `self.last_restore`.
+        """
+        if what not in {"conversation", "both"}:
+            raise ValueError(f"invalid rewind scope: {what!r}")
+        if self._running:
+            raise RuntimeError("controller is busy")
+        gate = self.agent._last_snap
+        if gate is not None:
+            gate.wait(timeout=10)
+        with self.agent.lock:
+            restored: dict[str, int] | None = None
+            if what == "both":
+                if self.agent.snapshots is None:
+                    raise ValueError("file snapshots disabled: no workdir configured")
+                # Restore files first so a snapshot failure leaves the transcript intact.
+                restored = self.agent.snapshots.restore(turn)
+            self.agent.load_transcript_if_edited()
+            items = list(self.agent.items)
+            if turn == 0:
+                index = 0 if items else -1
+            else:
+                marker = f"[harness] turn {turn} |"
+                index = None
+                for pos, item in enumerate(items):
+                    if item.get("role") == "harness" and str(item.get("content", "")).startswith(marker):
+                        index = pos
+                if index is None:
+                    raise ValueError(f"turn {turn} not found in transcript")
+            self.agent.items = items[: index + 1]
+            self.agent.meta["turn"] = turn
+            self.agent.edited_pending = False
+            self.agent.save_transcript()
+            self.agent.save_last_good(self.agent.items)
+            self.agent.save_meta()
+            self.last_restore = restored
+            if restored and self.agent.observer:
+                self.agent.observer("files_restored", restored)
+            return len(items) - len(self.agent.items)

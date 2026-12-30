@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import queue
@@ -12,12 +13,15 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
+from . import __version__, attachments, export, hooks, html_preview, questions, suggestions, trust, usercommands, workbench, workbench_state
 from .config import Config
 from .control import Controller
 from .runtime.agent import Agent
-from .runtime.providers import Provider, get_provider
+from .runtime.images import BLOB_RE, freeze_image
+from .runtime.osutil import SessionLocked
+from .runtime.providers import PROVIDERS, Provider, get_provider
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 STATIC_FILES = {
@@ -26,11 +30,25 @@ STATIC_FILES = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/markdown.js": ("markdown.js", "application/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/workbench.js": ("workbench.js", "application/javascript; charset=utf-8"),
+    "/workbench.css": ("workbench.css", "text/css; charset=utf-8"),
+    "/panels.js": ("panels.js", "application/javascript; charset=utf-8"),
+    "/panels.css": ("panels.css", "text/css; charset=utf-8"),
+    "/terminal.js": ("terminal.js", "application/javascript; charset=utf-8"),
+    "/timeline.js": ("timeline.js", "application/javascript; charset=utf-8"),
+    "/i18n.js": ("i18n.js", "application/javascript; charset=utf-8"),
+    "/state.js": ("state.js", "application/javascript; charset=utf-8"),
+    "/suggestions.js": ("suggestions.js", "application/javascript; charset=utf-8"),
+    "/file-icons.js": ("file-icons.js", "application/javascript; charset=utf-8"),
+    "/file-icons.css": ("file-icons.css", "text/css; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 MAX_BODY = 1024 * 1024
+MAX_IMAGE_BODY = 12 * 1024 * 1024
 # <link>/<script> tags cannot carry the URL token; these assets hold no session data.
-PUBLIC_STATIC = {"/app.js", "/markdown.js", "/style.css"}
+PUBLIC_STATIC = {p for p in STATIC_FILES if p not in ("/", "/index.html")}
 SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+EXT_MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 
 class Session:
@@ -41,6 +59,7 @@ class Session:
         self.controller: Controller | None = None
         self.history: list[dict[str, Any]] = []
         self.subscribers: list[queue.Queue[dict[str, Any]]] = []
+        self.questions = questions.Questions()
         self.lock = threading.Lock()
 
     def emit(self, event_type: str, data: Any) -> None:
@@ -82,7 +101,27 @@ class Hub:
         self.base_dir = base_dir
         self.config = config
         self.sessions: dict[str, Session] = {}
+        self.workbench = workbench.Workbench(self)
+        self.html_previews = html_preview.HtmlPreviews()
         self.lock = threading.Lock()
+
+    def close(self) -> None:
+        self.workbench.close()
+        self.html_previews.close()
+
+    def set_max_cost_usd(self, limit: float | None) -> float | None:
+        """Apply a user-level cost ceiling to new and currently open sessions."""
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, (int, float)) or limit <= 0:
+                raise ValueError("max_cost_usd must be a positive number or null")
+            limit = float(limit)
+        if any(s.controller is not None and s.controller.running for s in self.sessions.values()):
+            raise RuntimeError("stop the running task before changing the cost limit")
+        self.config.max_cost_usd = limit
+        for session in self.sessions.values():
+            if session.controller is not None:
+                session.controller.set_max_cost_usd(limit)
+        return limit
 
     def _provider(self) -> Provider:
         cfg = self.config
@@ -90,10 +129,8 @@ class Hub:
             cfg.base_url,
             cfg.model,
             api_key=cfg.api_key,
-            timeout_s=cfg.request_timeout_s,
-            stall_s=cfg.stall_timeout_s,
-            max_retries=cfg.max_retries,
-            retry_base_s=cfg.retry_base_s,
+            **cfg.transport_settings(),
+            settings=cfg.request_settings(),
         )
 
     @staticmethod
@@ -121,7 +158,23 @@ class Hub:
                 output_max_chars=cfg.output_max_chars,
                 pricing=cfg.pricing or None,
                 observer=lambda event, data, s=session: s.emit(event, data),
+                workdir=cfg.workdir or str(self.base_dir),
+                context_prefix=trust.context_block(
+                    self.base_dir,
+                    project=trust.trust(self.base_dir) is True,
+                    mcp_names=trust.server_names(),
+                ),
+                shell_env_policy=cfg.shell_environment_policy or None,
+                api_key_env=cfg.api_key_env,
+                interactive=True,
+                progress_updates=cfg.progress_updates,
+                context_window=cfg.context_window,
+                compaction_cfg=cfg.compaction,
+                provider_name=cfg.provider,
+                cache_keepalive_s=cfg.cache_keepalive_s,
+                cache_keepalive_max=cfg.cache_keepalive_max,
             )
+            hooks.attach(agent, self.base_dir)
             # A CLI-created session already has a transcript on disk; show it before the first send.
             if (self.sessions_dir() / sid / "transcript.json").exists() or agent.last_good_path.exists():
                 agent.start("")
@@ -186,6 +239,18 @@ class Hub:
         if controller.running:
             session.emit("finished", {"status": "error", "reply": "session is busy"})
             return
+        if text.strip().startswith("/"):
+            expanded = usercommands.expand(
+                self.base_dir, text, trust.trust(self.base_dir) is True, usercommands.HARNESS_COMMANDS
+            )
+            if expanded is None:
+                session.emit("finished", {"status": "error", "reply": f"no command {text.strip().split()[0]}"})
+                return
+            text = expanded
+        else:
+            text = usercommands.expand_inline(
+                self.base_dir, text, trust.trust(self.base_dir) is True, usercommands.HARNESS_COMMANDS
+            )
 
         def worker() -> None:
             try:
@@ -206,12 +271,44 @@ class Hub:
         assert session.controller is not None
         session.controller.steer(text)
 
-    def rewind(self, sid: str, turn: int) -> int:
+    def switch_model(
+        self,
+        sid: str,
+        model: str | None = None,
+        *,
+        provider: str | None = None,
+        base_url: str | None = None,
+    ) -> dict[str, str]:
+        session = self.get(sid)
+        controller = session.controller
+        assert controller is not None
+        state = controller.switch_model(model, provider=provider, base_url=base_url)
+        session.emit("state", session.state())
+        return state
+
+    def rewind(self, sid: str, turn: int, what: str = "conversation") -> tuple[int, dict[str, int] | None]:
         session = self.get(sid)
         assert session.controller is not None
-        removed = session.controller.rewind(turn)
+        removed = session.controller.rewind(turn, what)
         session.emit("state", session.state())
-        return removed
+        return removed, session.controller.last_restore
+
+    def add_image(self, sid: str, raw: bytes, mime: str, text: str) -> Session:
+        """Freeze an uploaded image into the session and append it as a user message."""
+        session = self.get(sid)
+        controller = session.controller
+        assert controller is not None
+        if controller.running:
+            raise RuntimeError("session is busy")
+        with session.lock:
+            agent = controller.agent
+            ref = freeze_image(raw, agent.session, mime=mime or None, max_bytes=self.config.image_max_bytes)
+            agent.load_transcript_if_edited()
+            agent.items.append({"role": "user", "content": text.strip() or "[image]", "images": [ref]})
+            agent.save_transcript()
+            state = session.state()
+        session.emit("state", state)
+        return session
 
 
 def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServer, str, str]:
@@ -239,9 +336,25 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
             self.end_headers()
             self.wfile.write(body)
 
-        def _read_body(self) -> dict[str, Any]:
+        def _raw(self, status: int, body: bytes, content_type: str, headers: dict[str, str] | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _query_one(self, query: dict[str, list[str]], key: str, default: str = "") -> str:
+            return (query.get(key) or [default])[0]
+
+        def _session_workdir(self, sid: str) -> Path:
+            agent = hub.get(sid).controller.agent
+            return Path(agent.workdir or hub.base_dir).resolve()
+
+        def _read_body(self, limit: int = MAX_BODY) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0"))
-            if length > MAX_BODY:
+            if length > limit:
                 raise ValueError("body too large")
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
             if not isinstance(data, dict):
@@ -281,12 +394,148 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                 return
             query = self._query()
             try:
-                if path == "/events":
+                if path == "/api/ping":
+                    active = any(
+                        s.subscribers or (s.controller is not None and s.controller.running)
+                        for s in hub.sessions.values()
+                    )
+                    self._json(200, {"ok": True, "version": __version__, "active": active})
+                elif path == "/api/shutdown":
+                    self._json(200, {"ok": True})
+                    threading.Thread(target=httpd.shutdown, daemon=True).start()
+                elif path == "/events":
                     self._stream(hub.get((query.get("session") or [None])[0]))
                 elif path == "/api/sessions":
                     self._json(200, {"sessions": hub.list_sessions()})
+                elif path == "/api/trust":
+                    level = trust.trust(hub.base_dir)
+                    self._json(
+                        200,
+                        {
+                            "trust": "trusted" if level is True else "untrusted" if level is False else None,
+                            "project": trust.project_key(hub.base_dir),
+                            "needs_trust": level is None and trust.has_project_files(hub.base_dir),
+                        },
+                    )
                 elif path == "/api/state":
                     self._json(200, hub.get((query.get("session") or [None])[0]).state())
+                elif path == "/api/model":
+                    session = hub.get((query.get("session") or [None])[0])
+                    assert session.controller is not None
+                    provider = session.controller.agent.provider
+                    self._json(
+                        200,
+                        {
+                            "provider": session.controller.agent._provider_name(),
+                            "model": getattr(provider, "model", ""),
+                            "base_url": getattr(provider, "base_url", ""),
+                            "providers": sorted(PROVIDERS),
+                        },
+                    )
+                elif path == "/api/trace":
+                    session = hub.get((query.get("session") or [None])[0])
+                    assert session.controller is not None
+                    self._json(200, {"trace": session.controller.agent.trace.read()})
+                elif path == "/api/blob":
+                    sid = (query.get("session") or [""])[0]
+                    blob = (query.get("blob") or [""])[0]
+                    Hub._check_sid(sid)
+                    if not BLOB_RE.fullmatch(blob):
+                        raise ValueError("invalid image blob")
+                    content_type = EXT_MIMES[Path(blob).suffix]
+                    body = (hub.sessions_dir() / sid / blob).read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif path == "/api/workbench/bootstrap.js":
+                    values = json.dumps(workbench_state.read(), ensure_ascii=True).replace("<", "\\u003c")
+                    self._raw(200, ("window.myhandSavedState=" + values + ";").encode("utf-8"),
+                              "text/javascript; charset=utf-8")
+                elif path.startswith("/api/workbench/"):
+                    action = path[len("/api/workbench/"):]
+                    data = {k: v[0] for k, v in query.items()}
+                    self._json(200, hub.workbench.get(action, data))
+                elif path.startswith("/api/preview/"):
+                    target = hub.html_previews.get(path[len("/api/preview/"):])
+                    if target is None:
+                        raise KeyError("preview not found")
+                    self._raw(200, target.read_bytes()[:2 * attachments.TEXT_MAX], "text/html; charset=utf-8",
+                              {"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:"})
+                elif path == "/api/commands":
+                    self._json(200, hub.workbench.get("commands"))
+                elif path == "/api/search":
+                    self._json(200, hub.workbench.get("search", {"q": self._query_one(query, "q")}))
+                elif path == "/api/files":
+                    self._json(200, hub.workbench.get("files-search", {
+                        "session": self._query_one(query, "session"), "q": self._query_one(query, "q"),
+                    }))
+                elif path.startswith("/api/sessions/"):
+                    parts = path[len("/api/sessions/"):].split("/")
+                    if len(parts) != 2:
+                        raise KeyError("not found")
+                    sid, action = parts
+                    Hub._check_sid(sid)
+                    session = hub.get(sid)
+                    assert session.controller is not None
+                    agent = session.controller.agent
+                    sdir, workdir = agent.session, self._session_workdir(sid)
+                    if action == "changes":
+                        self._json(200, session.controller.changes(
+                            self._query_one(query, "commit") or None, self._query_one(query, "to") or None))
+                    elif action == "context":
+                        self._json(200, session.controller.context())
+                    elif action == "rewind-preview":
+                        raw = self._query_one(query, "n", "-1")
+                        self._json(200, session.controller.rewind_preview(
+                            int(raw) if raw.lstrip("-").isdigit() else -1))
+                    elif action == "suggestions":
+                        self._json(200, {"suggestion": suggestions.Suggestions(sdir).saved()
+                                         or {"turn": 0, "status": "empty", "text": ""}})
+                    elif action == "questions":
+                        self._json(200, {"questions": session.questions.snapshot()})
+                    elif action == "export":
+                        fmt = self._query_one(query, "format", "html")
+                        if fmt not in ("md", "markdown", "html"):
+                            raise ValueError("invalid export format")
+                        md = fmt in ("md", "markdown")
+                        text = export.export_markdown(sdir) if md else export.export_html(sdir)
+                        ext = "md" if md else "html"
+                        self._raw(200, text.encode("utf-8"),
+                                  "text/markdown; charset=utf-8" if md else "text/html; charset=utf-8",
+                                  {"Content-Disposition": f'attachment; filename="myhand-{sid}.{ext}"',
+                                   "Content-Security-Policy": "sandbox"})
+                    elif action in ("file-info", "file-preview", "download", "pdf", "file"):
+                        target = attachments.linked_file(sdir, self._query_one(query, "path"), workdir=workdir)
+                        if action == "file-info":
+                            self._json(200, attachments.linked_file_info(target))
+                        elif action == "file-preview":
+                            info = attachments.file_preview(target)
+                            if info["kind"] == "html":
+                                info["preview_url"] = hub.html_previews.url(target)
+                            self._json(200, info)
+                        elif action == "download":
+                            if target.stat().st_size > attachments.DOWNLOAD_MAX:
+                                raise ValueError("file too large")
+                            self._raw(200, target.read_bytes(), "application/octet-stream", {
+                                "Content-Disposition": "attachment; filename*=UTF-8''" + quote(target.name, safe=""),
+                                "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
+                            })
+                        elif action == "pdf":
+                            info = attachments.file_preview(target)
+                            if info["kind"] != "pdf":
+                                raise ValueError("not a PDF")
+                            self._raw(200, target.read_bytes()[:30_000_001], "application/pdf",
+                                      {"Content-Disposition": "inline",
+                                       "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
+                        else:
+                            ext = target.suffix.lower()
+                            if ext not in attachments.IMAGE_MIMES or target.stat().st_size > attachments.IMAGE_MAX:
+                                raise ValueError("unsupported image")
+                            self._raw(200, target.read_bytes(), attachments.IMAGE_MIMES[ext])
+                    else:
+                        self.send_error(404, "not found")
                 elif path in STATIC_FILES:
                     name, content_type = STATIC_FILES[path]
                     body = (WEB_DIR / name).read_bytes()
@@ -297,7 +546,9 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                     self.wfile.write(body)
                 else:
                     self.send_error(404, "not found")
-            except (KeyError, OSError, ValueError) as exc:
+            except (ValueError, workbench.WorkbenchError) as exc:
+                self._json(getattr(exc, "status", 400), {"error": str(exc)})
+            except (KeyError, OSError) as exc:
                 self._json(404, {"error": str(exc)})
 
         def do_POST(self) -> None:
@@ -305,8 +556,31 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                 return
             path = urlparse(self.path).path
             try:
-                body = self._read_body()
-                if path == "/api/sessions":
+                body = self._read_body(MAX_IMAGE_BODY if path == "/api/image" else MAX_BODY)
+                if path == "/api/image":
+                    raw = base64.b64decode(str(body.get("data") or ""), validate=True)
+                    session = hub.add_image(
+                        str(body.get("session") or ""),
+                        raw,
+                        str(body.get("mime") or ""),
+                        str(body.get("text") or ""),
+                    )
+                    self._json(201, session.state())
+                elif path == "/api/trust":
+                    trusted = bool(body["trusted"])
+                    trust.set_trust(hub.base_dir, trusted)
+                    self._json(200, {"ok": True, "trust": trusted})
+                elif path == "/api/sessions":
+                    if trust.trust(hub.base_dir) is None and trust.has_project_files(hub.base_dir):
+                        self._json(
+                            409,
+                            {
+                                "error": "Do you trust the files in this folder?",
+                                "code": "needs_trust",
+                                "project": trust.project_key(hub.base_dir),
+                            },
+                        )
+                        return
                     sid = body.get("sid")
                     session = hub.open(str(sid)) if sid is not None else hub.create()
                     self._json(201, session.state())
@@ -319,11 +593,53 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                 elif path == "/api/steer":
                     hub.steer(str(body.get("session")), str(body.get("text") or ""))
                     self._json(200, {"ok": True})
+                elif path == "/api/model":
+                    model = body.get("model")
+                    provider = body.get("provider")
+                    base_url = body.get("base_url")
+                    state = hub.switch_model(
+                        str(body.get("session")),
+                        None if model is None else str(model),
+                        provider=None if provider is None else str(provider),
+                        base_url=None if base_url is None else str(base_url),
+                    )
+                    self._json(200, {"ok": True, **state})
                 elif path == "/api/rewind":
-                    removed = hub.rewind(str(body.get("session")), int(body["turn"]))
-                    self._json(200, {"removed": removed})
+                    what = str(body.get("what") or "conversation")
+                    removed, restore = hub.rewind(str(body.get("session")), int(body["turn"]), what)
+                    self._json(200, {"removed": removed, "what": what, "restore": restore})
+                elif path.startswith("/api/workbench/"):
+                    action = path[len("/api/workbench/"):]
+                    self._json(200, hub.workbench.post(action, body))
+                elif path.startswith("/api/sessions/"):
+                    parts = path[len("/api/sessions/"):].split("/")
+                    if len(parts) != 2:
+                        raise KeyError("not found")
+                    sid, action = parts
+                    Hub._check_sid(sid)
+                    session = hub.get(sid)
+                    assert session.controller is not None
+                    agent = session.controller.agent
+                    if action == "questions":
+                        ok = session.questions.answer(str(body.get("key") or ""), body.get("answers"))
+                        self._json(200, {"ok": ok, "questions": session.questions.snapshot()})
+                    elif action == "file-action":
+                        target = attachments.linked_file(
+                            agent.session, str(body.get("path") or ""), workdir=self._session_workdir(sid))
+                        op = str(body.get("action") or "")
+                        url = (hub.html_previews.url(target)
+                               if op == "browser" and target.suffix.lower() in attachments.HTML_FILES else "")
+                        attachments.file_action(
+                            target, op, editor=str(body.get("editor") or "code"), browser_url=url)
+                        self._json(200, {"ok": True, "preview_url": url})
+                    else:
+                        self.send_error(404, "not found")
                 else:
                     self.send_error(404, "not found")
+            except SessionLocked as exc:
+                self._json(409, {"error": str(exc)})
+            except workbench.WorkbenchError as exc:
+                self._json(exc.status, {"error": str(exc)})
             except (KeyError, ValueError, TypeError, RuntimeError) as exc:
                 self._json(400, {"error": str(exc)})
 
@@ -332,5 +648,12 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
             return
 
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    original_close = httpd.server_close
+
+    def close_all() -> None:
+        original_close()
+        hub.close()
+
+    httpd.server_close = close_all  # type: ignore[method-assign]
     url = f"http://127.0.0.1:{httpd.server_port}/?token={token}"
     return httpd, token, url

@@ -67,7 +67,7 @@ def test_local_endpoint_needs_no_key(tmp_path):
 
     assert cfg.api_key == ""
     assert cfg.request_timeout_s == 120.0
-    assert cfg.stall_timeout_s == 30.0
+    assert cfg.stall_timeout_s == 300.0
 
 
 def test_stall_timeout_env_and_cli_override(tmp_path):
@@ -79,3 +79,15 @@ def test_stall_timeout_env_and_cli_override(tmp_path):
     assert load_config(cfg_path, environ={}).stall_timeout_s == 12.5
     assert load_config(cfg_path, environ={"MYHAND_STALL_TIMEOUT_S": "5"}).stall_timeout_s == 5.0
     assert load_config(cfg_path, {"stall_timeout_s": 2.5}, environ={}).stall_timeout_s == 2.5
+
+
+def test_cache_keepalive_env_and_cli_override(tmp_path):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"base_url": "http://127.0.0.1:8000", "cache_keepalive_s": 180}), encoding="utf-8"
+    )
+
+    assert load_config(cfg_path, environ={}).cache_keepalive_s == 180.0
+    assert load_config(cfg_path, environ={"MYHAND_CACHE_KEEPALIVE_S": "60"}).cache_keepalive_s == 60.0
+    assert load_config(cfg_path, {"cache_keepalive_s": 30}, environ={}).cache_keepalive_s == 30.0
+    assert load_config(cfg_path, {"cache_keepalive_s": -1}, environ={}).cache_keepalive_s == 0.0

@@ -3,8 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MyHand · 学习版控制台</title>
+  <title>MyHand</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/panels.css">
+  <link rel="stylesheet" href="/file-icons.css">
 </head>
 <body>
   <div class="app">
@@ -13,7 +17,7 @@
         <div class="brand-mark" aria-hidden="true">M</div>
         <div class="brand-text">
           <strong>MyHand</strong>
-          <span>学习版控制台</span>
+          <span>本地工作台</span>
         </div>
       </div>
 
@@ -37,12 +41,16 @@
       <pre id="live" class="live"></pre>
     </section>
 
+    <div id="timeline" class="timeline-host"></div>
+
     <footer class="dock">
       <div class="dock-inner">
         <div class="composer">
-          <textarea id="prompt" rows="2" placeholder="给 MyHand 一个任务，例如：列出当前目录文件"></textarea>
+          <textarea id="prompt" rows="2" placeholder="给 MyHand 一个任务，例如：列出当前目录文件（/ 命令，@ 文件，! 本地命令）"></textarea>
           <div class="composer-actions">
-            <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行</span>
+            <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+J 终端 · Ctrl+K 搜索</span>
+            <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden multiple>
+            <button id="image-btn" class="btn btn-subtle" type="button" title="上传图片（PNG/JPEG/GIF/WebP，最大 4 MB）">🖼 图片</button>
             <button id="interrupt" class="btn btn-danger" type="button" disabled>停止</button>
             <button id="send" class="btn btn-primary" type="button">发送任务</button>
           </div>
@@ -53,10 +61,24 @@
             <input id="steer" type="text" placeholder="运行中插话（下一轮生效）">
             <button id="steer-send" class="btn btn-subtle" type="button">插话</button>
           </div>
+          <div class="toolbar-group model-group">
+            <label for="model">模型</label>
+            <input id="model" type="text" placeholder="模型名" aria-label="目标模型名">
+            <select id="provider" aria-label="目标协议">
+              <option value="">当前协议</option>
+              <option value="chat">chat</option>
+              <option value="anthropic">anthropic</option>
+            </select>
+            <button id="model-switch" class="btn btn-subtle" type="button"
+                    title="仅切换当前会话的模型/协议，不修改全局配置">切换</button>
+          </div>
           <div class="toolbar-group rewind-group">
             <label for="turn">仅对话回退到</label>
             <input id="turn" type="number" min="1" value="1" class="turn-input" aria-label="回退轮次">
-            <button id="rewind" class="btn btn-subtle" type="button" title="仅回退对话，不恢复文件">回退</button>
+            <label class="restore-toggle" title="勾选后同时恢复该轮的文件快照">
+              <input id="restore-files" type="checkbox"> 同时恢复文件
+            </label>
+            <button id="rewind" class="btn btn-subtle" type="button" title="默认仅回退对话；勾选后同时恢复文件">回退</button>
           </div>
         </div>
 
@@ -65,7 +87,16 @@
     </footer>
   </div>
 
+  <script src="/api/workbench/bootstrap.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/state.js"></script>
   <script src="/markdown.js"></script>
+  <script src="/file-icons.js"></script>
+  <script src="/terminal.js"></script>
+  <script src="/timeline.js"></script>
+  <script src="/suggestions.js"></script>
+  <script src="/panels.js"></script>
+  <script src="/workbench.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

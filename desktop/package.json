@@ -1,0 +1,14 @@
+{
+  "name": "myhand-desktop",
+  "productName": "MyHand",
+  "version": "0.1.0",
+  "description": "A thin desktop window around `myhand web`.",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

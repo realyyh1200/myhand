@@ -63,6 +63,29 @@ def test_retries_incomplete_stream_without_writing_partial(tmp_path):
         server.close()
 
 
+def test_partial_stream_retry_notifies_observer_to_reset_display(tmp_path):
+    events: list[tuple[str, dict[str, Any]]] = []
+    partial = sse_chunks({"choices": [{"delta": {"content": "HALF"}}]}, done=False)
+    server = FakeModelServer([partial, sse_text_chunks("ok")])
+    try:
+        agent = make_agent(server, tmp_path, max_retries=1)
+        agent.observer = lambda event, data: events.append((event, data))
+        status, reply = agent.run("ping")
+
+        assert status == "done"
+        assert reply == "ok"
+        kinds = [event for event, _ in events]
+        assert kinds[:2] == ["text", "retry"]
+        retry = next(data for event, data in events if event == "retry")
+        assert "stream ended" in retry["reason"]
+        after_retry = "".join(
+            data["delta"] for event, data in events[kinds.index("retry") + 1 :] if event == "text"
+        )
+        assert after_retry == "ok"
+    finally:
+        server.close()
+
+
 def test_auth_error_is_not_retried(tmp_path):
     server = FakeModelServer([text_response("never used")])
     server.status_for_request = lambda n, payload: 401

@@ -3,6 +3,8 @@ const token = params.get('token') || '';
 let sessionId = '';
 let source = null;
 let running = false;
+let queued = [];
+const ui = {};
 
 const $ = (id) => document.getElementById(id);
 
@@ -10,17 +12,35 @@ function withToken(path) {
   const sep = path.includes('?') ? '&' : '?';
   return `${path}${sep}token=${encodeURIComponent(token)}`;
 }
+window.myhandWithToken = withToken;
 
-async function api(path, method = 'GET', body = null) {
+async function api(path, method = 'GET', body = null, query = null) {
+  let target = withToken(path);
+  if (query) {
+    const extra = new URLSearchParams(query).toString();
+    target += (target.includes('?') ? '&' : '?') + extra;
+  }
   const options = { method, headers: {} };
   if (body !== null) {
     options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
-  const resp = await fetch(withToken(path), options);
+  const resp = await fetch(target, options);
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  if (!resp.ok) {
+    const err = new Error(data.error || `HTTP ${resp.status}`);
+    err.code = data.code;
+    throw err;
+  }
   return data;
+}
+window.myhandApi = api;
+
+async function ensureTrust(err) {
+  if (err.code !== 'needs_trust') return false;
+  const trusted = window.confirm('信任此目录并加载其中的 AGENTS.md？\n（无论是否信任，命令都以你的权限运行，没有沙箱）');
+  await api('/api/trust', 'POST', { trusted });
+  return true;
 }
 
 function el(tag, cls, text) {
@@ -108,6 +128,7 @@ function renderMeter(meta) {
     `~${meta.input_tokens || 0} in / ${meta.output_tokens || 0} out`,
   ];
   if (meta.cost_usd) parts.push(`$${Number(meta.cost_usd).toFixed(2)}`);
+  if (ui.maxCost != null) parts.push(`max $${Number(ui.maxCost).toFixed(2)}`);
   parts.push(`${Number(meta.elapsed_s || 0).toFixed(1)}s`);
   parts.push(`edits ${meta.transcript_edits || 0}`);
   $('meter').textContent = '';
@@ -123,15 +144,30 @@ function renderState(state) {
   if (!items.length) showEmptyState();
 
   const commands = toolCommands(items);
-  for (const item of items) {
+  items.forEach((item, index) => {
     const role = item.role || 'unknown';
     const content = item.content == null ? '' : String(item.content);
     if (role === 'user' || role === 'assistant') {
       const box = el('div', `msg ${role}`);
+      box.dataset.index = String(index);
       box.appendChild(el('div', 'role', role === 'user' ? '你' : '模型'));
       const body = el('div', 'body md');
       body.innerHTML = MyHandMarkdown.renderMarkdown(content);
       box.appendChild(body);
+      if (item.images && item.images.length) {
+        const thumbs = el('div', 'thumbs');
+        for (const image of item.images) {
+          if (!image.blob) continue;
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.alt = image.mime || 'image';
+          img.src = withToken(
+            `/api/blob?session=${encodeURIComponent(sessionId)}&blob=${encodeURIComponent(image.blob)}`
+          );
+          thumbs.appendChild(img);
+        }
+        box.appendChild(thumbs);
+      }
       if (item.tool_calls && item.tool_calls.length) {
         const details = el('details');
         details.appendChild(el('summary', '', `工具调用 (${item.tool_calls.length})`));
@@ -148,10 +184,12 @@ function renderState(state) {
     } else if (role === 'harness') {
       container.appendChild(el('div', 'msg harness', content));
     }
-  }
+  });
 
   const meta = state.meta || {};
+  ui.lastMeta = meta;
   renderMeter(meta);
+  if (ui.timeline) ui.timeline.update(items, false);
   const turnInput = $('turn');
   if (!turnInput.value || Number(turnInput.value) > (meta.turn || 1)) {
     turnInput.value = String(Math.max(1, meta.turn || 1));
@@ -173,6 +211,10 @@ function handleEvent(event) {
     showLive();
     $('live').textContent += data.delta || '';
     scrollBottom();
+  } else if (type === 'retry') {
+    // Discard the half-written text from the failed attempt so the retry is not duplicated.
+    clearLive();
+    addNotice(`重试中：${data.reason || '流式请求中断'}`);
   } else if (type === 'tool_start') {
     showLive();
     $('live').textContent += `\n$ ${data.command}\n`;
@@ -184,15 +226,41 @@ function handleEvent(event) {
     clearLive();
     if (data.status !== 'done') addNotice(`结束：${data.status} ${data.reply || ''}`);
     setRunning(false);
-    api(`/api/state?session=${encodeURIComponent(sessionId)}`).then(renderState).catch(console.error);
+    if (data.status === 'done' && queued.length) {
+      const next = queued.shift();
+      submitTask(next);
+    } else if (data.status !== 'done' && queued.length) {
+      $('prompt').value = [queued.join('\n'), $('prompt').value].filter(Boolean).join('\n');
+      queued = [];
+    }
+    api(`/api/state?session=${encodeURIComponent(sessionId)}`).then((state) => {
+      renderState(state);
+      if (ui.wb) ui.wb.refreshSidebar();
+      if (ui.panels) ui.panels.draw();
+      if (ui.suggestions) ui.suggestions.refresh(sessionId, state.meta?.turn || 0);
+    }).catch(console.error);
+  } else if (type === 'questions') {
+    if (ui.wb) ui.wb.showQuestions();
+  } else if (type === 'model_switch') {
+    addNotice(`已切换模型：${data.provider_after} / ${data.model_after}${data.cleared ? `（清理 ${data.cleared} 条推理字段）` : ''}`);
   } else if (['repair', 'rollback', 'crash_recovery', 'compaction'].includes(type)) {
     addNotice(`[harness] ${type}: ${JSON.stringify(data)}`);
   }
 }
 
+async function refreshModel() {
+  const info = await api(`/api/model?session=${encodeURIComponent(sessionId)}`);
+  $('model').placeholder = info.model || '模型名';
+  $('model').title = `当前：${info.provider} / ${info.model}`;
+  $('provider').value = '';
+}
+
 function connect(id) {
   if (source) source.close();
   sessionId = id;
+  if (ui.wb) ui.wb.sid = id;
+  if (ui.panels) ui.panels.draw();
+  refreshModel().catch(console.error);
   source = new EventSource(withToken(`/events?session=${encodeURIComponent(id)}`));
   source.onmessage = (e) => {
     try {
@@ -231,11 +299,21 @@ async function refreshSessions(preferred, forceOpen = false) {
   }
   select.value = target;
   connect(target);
+  if (ui.wb) ui.wb.refreshSidebar().catch(console.error);
+  if (ui.suggestions) {
+    api(`/api/state?session=${encodeURIComponent(target)}`)
+      .then((s) => ui.suggestions.refresh(target, s.meta?.turn || 0)).catch(console.error);
+  }
 }
 
-async function submitTask() {
-  const text = $('prompt').value.trim();
-  if (!text || running) return;
+async function submitTask(override) {
+  const text = String(override == null ? $('prompt').value : override).trim();
+  if (!text) return;
+  if (running) {
+    $('steer').value = text;
+    await $('steer-send').onclick();
+    return;
+  }
   $('prompt').value = '';
   clearLive();
   removeEmptyState();
@@ -250,12 +328,72 @@ async function submitTask() {
 
 $('send').onclick = submitTask;
 
+async function uploadImages(files) {
+  for (const file of Array.from(files || [])) {
+    try {
+      if (file.size > 4000000) throw new Error('图片超过 4 MB');
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+        reader.onerror = () => reject(new Error('读取图片失败'));
+        reader.readAsDataURL(file);
+      });
+      const caption = $('prompt').value.trim();
+      $('prompt').value = '';
+      await api('/api/image', 'POST', {
+        session: sessionId,
+        data,
+        mime: file.type,
+        text: caption || `[image: ${file.name}]`,
+      });
+    } catch (err) {
+      addNotice(`图片上传失败：${err.message}`);
+    }
+  }
+  refreshSessions(sessionId).catch((err) => addNotice(`刷新失败：${err.message}`));
+}
+
+$('image-btn').onclick = () => $('image-file').click();
+$('image-file').onchange = (e) => {
+  uploadImages(e.target.files);
+  e.target.value = '';
+};
+
 $('prompt').addEventListener('keydown', (e) => {
+  if (ui.wb && ui.wb.completionKey(e)) return;
+  if (e.key === 'Tab' || e.key === 'ArrowRight') {
+    if (ui.suggestions && ui.suggestions.accept()) { e.preventDefault(); return; }
+  }
+  if (e.key === 'Escape') {
+    if (ui.suggestions) ui.suggestions.hide();
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    submitTask();
+    const text = $('prompt').value.trim();
+    if (running && (e.ctrlKey || e.metaKey)) {
+      if (text) { queued.push(text); $('prompt').value = ''; }
+      return;
+    }
+    $('prompt').value = '';
+    if (ui.suggestions) ui.suggestions.hide();
+    submitTask(text || undefined);
   }
 });
+
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('.md a[href^="/"]');
+  if (!link || !ui.panels) return;
+  e.preventDefault();
+  ui.panels.openPreview(decodeURIComponent(link.getAttribute('href').split('?')[0]));
+});
+
+document.addEventListener('scroll', (e) => {
+  const box = $('messages');
+  if (ui.timeline && e.target === box) {
+    ui.timeline.markBottom(box.scrollHeight - box.scrollTop - box.clientHeight < 140);
+  }
+}, true);
 
 $('interrupt').onclick = async () => {
   try {
@@ -279,12 +417,42 @@ $('steer-send').onclick = async () => {
 $('rewind').onclick = async () => {
   const turn = Number($('turn').value);
   if (!turn) return;
+  const both = $('restore-files').checked;
   try {
-    const res = await api('/api/rewind', 'POST', { session: sessionId, turn });
-    addNotice(`已仅对话回退到第 ${turn} 轮，移除 ${res.removed} 项（文件未恢复）`);
+    const res = await api('/api/rewind', 'POST', { session: sessionId, turn, what: both ? 'both' : 'conversation' });
+    if (both && res.restore) {
+      addNotice(
+        `已回退对话与文件到第 ${turn} 轮，移除 ${res.removed} 项；` +
+        `恢复 ${res.restore.restored} 个文件、删除 ${res.restore.removed} 个新文件`
+      );
+    } else {
+      addNotice(`已仅对话回退到第 ${turn} 轮，移除 ${res.removed} 项（文件未恢复）`);
+    }
     renderState(await api(`/api/state?session=${encodeURIComponent(sessionId)}`));
   } catch (err) {
     addNotice(`回退失败：${err.message}`);
+  }
+};
+
+$('model-switch').onclick = async () => {
+  const model = $('model').value.trim();
+  const provider = $('provider').value;
+  if (!model && !provider) {
+    addNotice('请输入目标模型名或选择协议');
+    return;
+  }
+  $('model').value = '';
+  try {
+    const res = await api('/api/model', 'POST', {
+      session: sessionId,
+      ...(model ? { model } : {}),
+      ...(provider ? { provider } : {}),
+    });
+    addNotice(`已切换模型：${res.provider} / ${res.model}`);
+    renderState(await api(`/api/state?session=${encodeURIComponent(sessionId)}`));
+    await refreshModel();
+  } catch (err) {
+    addNotice(`切换模型失败：${err.message}`);
   }
 };
 
@@ -293,6 +461,15 @@ $('new-session').onclick = async () => {
     const s = await api('/api/sessions', 'POST', {});
     await refreshSessions(s.id);
   } catch (err) {
+    if (await ensureTrust(err)) {
+      try {
+        const s = await api('/api/sessions', 'POST', {});
+        await refreshSessions(s.id);
+      } catch (retryErr) {
+        addNotice(`新建失败：${retryErr.message}`);
+      }
+      return;
+    }
     addNotice(`新建失败：${err.message}`);
   }
 };
@@ -316,4 +493,51 @@ try {
   applyTheme('dark');
 }
 
+function initWorkbench() {
+  window.MyHandComposer = {
+    sessionId: () => sessionId,
+    refreshSessions: () => refreshSessions(),
+  };
+  window.MyHandState.init(api);
+
+  const timeline = new window.MyHandTimeline($('timeline'), (index) => {
+    const target = index < 0 ? $('messages') : $('messages').querySelector(`.msg[data-index="${index}"]`);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else $('messages').scrollTop = $('messages').scrollHeight;
+  });
+  timeline.mount();
+  ui.timeline = timeline;
+
+  const suggestions = new window.MyHandSuggestions(api, $('prompt'), (msg) => addNotice(msg));
+  suggestions.mount($('prompt').parentElement);
+  ui.suggestions = suggestions;
+
+  const panels = new window.MyHandPanels(api, (msg) => addNotice(msg));
+  panels.mount(document.querySelector('.app'));
+  ui.panels = panels;
+
+  const wb = new window.MyHandWorkbench({
+    api, panels, timeline, suggestions, prompt: $('prompt'),
+    toast: (msg) => addNotice(msg),
+    onSession: (sid) => refreshSessions(sid, Boolean(sid)).catch((err) => addNotice(`打开失败：${err.message}`)),
+    onSend: (text) => submitTask(text),
+  });
+  wb.mount();
+  ui.wb = wb;
+
+  window.myhandSetMaxCost = (value) => { ui.maxCost = value; if (ui.lastMeta) renderMeter(ui.lastMeta); };
+  api('/api/workbench/settings').then((s) => {
+    if (s.theme && s.theme !== 'auto') applyTheme(s.theme);
+    suggestions.setEnabled(Boolean(s.next_question));
+    window.myhandSetMaxCost(s.max_cost_usd);
+  }).catch(console.error);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && running && !ui.wb.overlay && !ui.wb.pop) {
+      $('interrupt').onclick();
+    }
+  });
+}
+
+initWorkbench();
 refreshSessions().catch((err) => addNotice(`连接失败：${err.message}`));

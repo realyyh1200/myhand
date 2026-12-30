@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from typing import Any
 
@@ -98,6 +99,43 @@ def test_rewind_is_conversation_only_and_does_not_restore_files(tmp_path):
 
         assert marker.exists()
         assert marker.read_text(encoding="utf-8").strip() == "dirty"
+    finally:
+        server.close()
+
+
+def stable_history(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize cumulative counters, wall-clock timings and bash exit durations."""
+    out: list[dict[str, Any]] = []
+    for item in items:
+        copied = dict(item)
+        content = str(copied.get("content", ""))
+        if copied.get("role") == "harness":
+            # rewind() only resets turn; cumulative token counters and elapsed keep growing.
+            content = re.sub(r" \| total in .*$", "", content)
+        copied["content"] = re.sub(r"\[exit (\d+), \d+\.\d+s\]", r"[exit \1, Xs]", content)
+        out.append(copied)
+    return out
+
+
+def test_rewind_then_rerun_produces_consistent_history(tmp_path):
+    server = FakeModelServer(
+        [tool_call_response("echo one"), text_response("first done"), text_response("first done")]
+    )
+    try:
+        ctrl = make_controller(server, tmp_path)
+        assert ctrl.send("task")[0] == "done"
+        before = read_transcript(ctrl)
+        assert ctrl.rewind(1) == 2
+
+        # Re-running the same turn from the rewound point with the same reply
+        # reproduces turn 2's transcript exactly (modulo wall-clock timings).
+        assert ctrl.send("")[0] == "done"
+        after = read_transcript(ctrl)
+
+        assert stable_history(after) == stable_history(before)
+        assert ctrl.agent.meta["turn"] == 2
+        assert len(server.requests) == 3
+        assert server.requests[2] == server.requests[1]
     finally:
         server.close()
 

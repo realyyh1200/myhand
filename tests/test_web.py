@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import tomllib
@@ -12,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from fakes import FakeModelServer, text_response, tool_call_response
+from fakes import FakeModelServer, sse_chunks, sse_text_chunks, text_response, tool_call_response
 from myhand.config import load_config
 from myhand.server import WEB_DIR, make_server
 
@@ -110,6 +111,10 @@ def test_send_streams_events_and_state(web_server):
     assert any(item.get("role") == "tool" and "hi" in (item.get("content") or "") for item in state["items"])
     assert state["meta"]["turn"] == 2
 
+    trace = json.loads(request(base, token, f"/api/trace?session={sid}")[1])["trace"]
+    assert len(trace) == 2
+    assert all(row["kind"] == "model_call" and row["status"] == "ok" for row in trace)
+
 
 def test_steer_and_rewind_endpoints(web_server):
     model, token, base = web_server
@@ -184,9 +189,136 @@ def test_cli_session_appears_in_history_and_can_continue_in_web(web_server, tmp_
     assert final["meta"]["turn"] == 2
 
 
+def test_web_retry_event_resets_live_display_on_partial_stream(tmp_path):
+    partial = sse_chunks({"choices": [{"delta": {"content": "HALF"}}]}, done=False)
+    model = FakeModelServer([partial, sse_text_chunks("ok")])
+    cfg = load_config(
+        None,
+        {"base_url": model.url, "model": "fake-model", "max_retries": 1, "retry_base_s": 0.01},
+        environ={},
+    )
+    httpd, token, url = make_server(tmp_path, 0, cfg)
+    base = url.split("?")[0]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        sid = json.loads(request(base, token, "/api/sessions")[1])["sessions"][0]["id"]
+        with open_events(base, token, sid) as resp:
+            assert request(base, token, "/api/send", "POST", {"session": sid, "text": "say hi"})[0] == 202
+            events = []
+            while True:
+                event = read_event(resp)
+                if event is None:
+                    break
+                events.append(event)
+                if event["type"] == "finished":
+                    break
+        types = [e["type"] for e in events]
+        assert types.index("text") < types.index("retry") < types.index("finished")
+        assert "stream ended" in events[types.index("retry")]["data"]["reason"]
+        app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+        assert "type === 'retry'" in app_js and "clearLive()" in app_js
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+        model.close()
+
+
+def test_web_image_upload_thumbnail_and_send(web_server):
+    model, token, base = web_server
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    sid = json.loads(request(base, token, "/api/sessions")[1])["sessions"][0]["id"]
+
+    state = json.loads(
+        request(
+            base,
+            token,
+            "/api/image",
+            "POST",
+            {"session": sid, "data": base64.b64encode(png).decode("ascii"), "mime": "image/png", "text": "看图"},
+        )[1]
+    )
+    assert state["items"][-1]["content"] == "看图"
+    blob = state["items"][-1]["images"][0]["blob"]
+    assert blob.startswith("image-blobs/")
+
+    url = f"{base}/api/blob?session={sid}&blob={blob}&token={token}"
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        assert resp.headers.get("Content-Type") == "image/png"
+        assert resp.read() == png
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(f"{base}/api/blob?session={sid}&blob={blob}", timeout=5)
+    assert exc.value.code == 403
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(f"{base}/api/blob?session={sid}&blob=../evil.txt&token={token}", timeout=5)
+    assert exc.value.code == 400
+
+    model.responses = [text_response("done")]
+    with open_events(base, token, sid) as resp:
+        assert request(base, token, "/api/send", "POST", {"session": sid, "text": "描述图片"})[0] == 202
+        while True:
+            event = read_event(resp)
+            if event and event["type"] == "finished":
+                assert event["data"]["status"] == "done"
+                break
+    assert "data:image/png;base64," in json.dumps(model.requests[0])
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert "/api/image" in app_js and "createElement('img')" in app_js and "/api/blob" in app_js
+
+
+def test_web_rewind_both_restores_files(web_server, tmp_path):
+    model, token, base = web_server
+    target = tmp_path / "a.txt"
+    target.write_text("v1", encoding="utf-8")
+    cmd = f"echo dirty > '{target.as_posix()}'"
+    model.responses = [tool_call_response("echo hi"), tool_call_response(cmd), text_response("done")]
+    sid = json.loads(request(base, token, "/api/sessions")[1])["sessions"][0]["id"]
+
+    with open_events(base, token, sid) as resp:
+        assert request(base, token, "/api/send", "POST", {"session": sid, "text": "task"})[0] == 202
+        while True:
+            event = read_event(resp)
+            if event and event["type"] == "finished":
+                assert event["data"]["status"] == "done"
+                break
+    assert target.read_text(encoding="utf-8").strip() == "dirty"
+
+    status, body = request(base, token, "/api/rewind", "POST", {"session": sid, "turn": 1, "what": "both"})
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["what"] == "both" and payload["removed"] == 5
+    assert payload["restore"]["restored"] >= 1
+    assert target.read_text(encoding="utf-8") == "v1"
+    assert "restore-files" in (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    assert "'both'" in (WEB_DIR / "app.js").read_text(encoding="utf-8")
+
+
 def test_open_rejects_path_traversal_session_id(web_server, tmp_path):
     _model, token, base = web_server
     with pytest.raises(urllib.error.HTTPError) as exc:
         request(base, token, "/api/sessions", "POST", {"sid": "../evil"})
     assert exc.value.code == 400
     assert not (tmp_path.parent / "evil").exists()
+
+
+def test_web_trust_gate_and_project_instructions(web_server, tmp_path):
+    model, token, base = web_server
+    (tmp_path / "AGENTS.md").write_text("WEB_PROJECT_RULE", encoding="utf-8")
+
+    status, raw = request(base, token, "/api/trust")
+    assert status == 200 and json.loads(raw)["needs_trust"] is True
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        request(base, token, "/api/sessions", "POST", {})
+    assert exc.value.code == 409 and json.loads(exc.value.read())["code"] == "needs_trust"
+
+    assert request(base, token, "/api/trust", "POST", {"trusted": True})[0] == 200
+    sid = json.loads(request(base, token, "/api/sessions", "POST", {})[1])["id"]
+    model.responses = [text_response("ok")]
+    assert request(base, token, "/api/send", "POST", {"session": sid, "text": "hello"})[0] == 202
+    with open_events(base, token, sid) as resp:
+        while True:
+            event = read_event(resp)
+            if event is None or event["type"] == "finished":
+                break
+    assert "WEB_PROJECT_RULE" in json.dumps(model.requests[0]["messages"])
