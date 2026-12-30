@@ -385,6 +385,7 @@ def test_desktop_windows_installer_config():
     assert (desktop / "bundle_entry.py").is_file()
     assert (desktop / "scripts" / "bundle-cli.js").is_file()
     assert (desktop / "scripts" / "dist.js").is_file()
+    assert "assertFreshBundle" in (desktop / "scripts" / "dist.js").read_text(encoding="utf-8")
     node = __import__("shutil").which("node")
     if node:
         for script in (desktop / "scripts" / "bundle-cli.js", desktop / "scripts" / "dist.js"):
