@@ -115,6 +115,7 @@ function buildMenu() {
       { label: '设置…', accelerator: 'CmdOrCtrl+,', click: () => win && win.webContents.send('myhand:command', 'settings') },
       { type: 'separator' },
       { role: 'reload', label: '重新加载' },
+      ...(!app.isPackaged ? [{ role: 'toggleDevTools', label: '开发者工具', accelerator: 'CmdOrCtrl+Shift+I' }] : []),
       { role: 'quit', label: '退出' },
     ],
   }];
@@ -150,7 +151,12 @@ function createWindow() {
       sandbox: true,
     },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    if (!app.isPackaged && process.env.MYHAND_DEVTOOLS === '1') {
+      win.webContents.openDevTools({ mode: 'detach' });
+    }
+  });
   win.on('close', () => {
     const bounds = win.getBounds();
     remember({ width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y });
