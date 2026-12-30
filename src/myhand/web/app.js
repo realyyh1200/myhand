@@ -271,10 +271,78 @@ function handleEvent(event) {
 
 async function refreshModel() {
   const info = await api(`/api/model?session=${encodeURIComponent(sessionId)}`);
-  $('model').placeholder = info.model || '模型名';
-  $('model').title = `当前：${info.provider} / ${info.model}`;
-  $('provider').value = '';
+  $('model-name').textContent = info.model || '选择模型';
+  $('model-picker').title = `当前模型：${info.provider} / ${info.model || '未设置'}\n点击切换（或输入 /model）`;
+  return info;
 }
+
+async function switchModel(model, provider = '') {
+  if (running) { addNotice('任务运行中，请等待结束后再切换模型'); return; }
+  try {
+    await api('/api/model', 'POST', {
+      session: sessionId,
+      model,
+      ...(provider ? { provider } : {}),
+    });
+    renderState(await api(`/api/state?session=${encodeURIComponent(sessionId)}`));
+    await refreshModel();
+  } catch (err) {
+    addNotice(`切换模型失败：${err.message}`);
+  }
+}
+
+async function openModelPicker() {
+  let info;
+  try { info = await refreshModel(); }
+  catch (err) { addNotice(`读取模型失败：${err.message}`); return; }
+  const wb = ui.wb;
+  if (!wb) return;
+  wb.openOverlay('选择模型', (body) => {
+    body.appendChild(el('div', 'model-picker-meta',
+      `${info.provider} · ${info.base_url || '默认服务'} · 切换仅对当前会话生效`));
+    const list = el('div', 'model-picker-list');
+    for (const name of info.models || (info.model ? [info.model] : [])) {
+      const active = name === info.model;
+      const btn = el('button', 'model-option' + (active ? ' active' : ''));
+      btn.type = 'button';
+      btn.appendChild(el('span', '', name));
+      btn.appendChild(el('span', 'model-check', active ? '✓ 当前' : ''));
+      btn.onclick = async () => {
+        wb.closeOverlay();
+        if (!active) await switchModel(name);
+      };
+      list.appendChild(btn);
+    }
+    body.appendChild(list);
+
+    const custom = el('div', 'model-picker-custom');
+    const input = el('input'); input.type = 'text'; input.placeholder = '其他模型名…';
+    const prov = el('select');
+    for (const p of info.providers || ['chat', 'anthropic']) {
+      const opt = el('option', '', p); opt.value = p;
+      if (p === info.provider) opt.selected = true;
+      prov.appendChild(opt);
+    }
+    const use = el('button', 'btn btn-subtle', '使用'); use.type = 'button';
+    use.onclick = async () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      wb.closeOverlay();
+      await switchModel(name, prov.value === info.provider ? '' : prov.value);
+    };
+    input.onkeydown = (e) => { if (e.key === 'Enter') use.click(); };
+    custom.append(input, prov, use);
+    body.appendChild(custom);
+
+    const footer = el('div', 'model-picker-footer');
+    footer.appendChild(el('span', '', '/model 打开选择器 · 运行中不可切换'));
+    const settings = el('button', '', '修改服务与密钥…'); settings.type = 'button';
+    settings.onclick = () => { wb.closeOverlay(); wb.openSettings('models'); };
+    footer.appendChild(settings);
+    body.appendChild(footer);
+  });
+}
+$('model-picker').onclick = () => openModelPicker();
 
 function connect(id) {
   if (source) source.close();
@@ -331,6 +399,13 @@ async function refreshSessions(preferred, forceOpen = false) {
 async function submitTask(override) {
   const text = String(typeof override === 'string' ? override : $('prompt').value).trim();
   if (!text) return;
+  if (text === '/model' || text.startsWith('/model ')) {
+    $('prompt').value = '';
+    const arg = text.slice('/model'.length).trim();
+    if (arg) await switchModel(arg);
+    else await openModelPicker();
+    return;
+  }
   if (running) {
     $('steer').value = text;
     await $('steer-send').onclick();
@@ -453,28 +528,6 @@ $('rewind').onclick = async () => {
     renderState(await api(`/api/state?session=${encodeURIComponent(sessionId)}`));
   } catch (err) {
     addNotice(`回退失败：${err.message}`);
-  }
-};
-
-$('model-switch').onclick = async () => {
-  const model = $('model').value.trim();
-  const provider = $('provider').value;
-  if (!model && !provider) {
-    addNotice('请输入目标模型名或选择协议');
-    return;
-  }
-  $('model').value = '';
-  try {
-    const res = await api('/api/model', 'POST', {
-      session: sessionId,
-      ...(model ? { model } : {}),
-      ...(provider ? { provider } : {}),
-    });
-    addNotice(`已切换模型：${res.provider} / ${res.model}`);
-    renderState(await api(`/api/state?session=${encodeURIComponent(sessionId)}`));
-    await refreshModel();
-  } catch (err) {
-    addNotice(`切换模型失败：${err.message}`);
   }
 };
 

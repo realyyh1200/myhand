@@ -374,6 +374,25 @@ def test_web_session_labels_use_titles_not_ids():
         for script in ("workbench.js", "app.js"):
             result = subprocess.run([node, "--check", str(web / script)], capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
+
+
+def test_web_model_picker_follows_codex_claude_code_pattern():
+    web = ROOT / "src" / "myhand" / "web"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    app = (web / "app.js").read_text(encoding="utf-8")
+    css = (web / "style.css").read_text(encoding="utf-8")
+    composer = html.split('class="composer"', 1)[1].split('class="toolbar"', 1)[0]
+    assert 'id="model-picker"' in composer
+    assert 'id="model-switch"' not in html
+    assert "async function openModelPicker()" in app
+    assert "async function switchModel(" in app
+    assert "text === '/model'" in app
+    assert "✓ 当前" in app
+    assert ".model-picker" in css
+    node = __import__("shutil").which("node")
+    if node:
+        result = subprocess.run([node, "--check", str(web / "app.js")], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
     node = __import__("shutil").which("node")
     if node:
         script = (

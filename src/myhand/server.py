@@ -515,13 +515,20 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                     session = hub.get((query.get("session") or [None])[0])
                     assert session.controller is not None
                     provider = session.controller.agent.provider
+                    current = getattr(provider, "model", "")
                     self._json(
                         200,
                         {
                             "provider": session.controller.agent._provider_name(),
-                            "model": getattr(provider, "model", ""),
+                            "model": current,
                             "base_url": getattr(provider, "base_url", ""),
                             "providers": sorted(PROVIDERS),
+                            "models": config_api.suggested_models(
+                                session.controller.agent._provider_name(),
+                                getattr(provider, "base_url", ""),
+                                current,
+                            ),
+                            "running": session.controller.running,
                         },
                     )
                 elif path == "/api/trace":

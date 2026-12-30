@@ -48,6 +48,10 @@
         <div class="composer">
           <textarea id="prompt" rows="2" placeholder="给 MyHand 一个任务，例如：列出当前目录文件（/ 命令，@ 文件，! 本地命令）"></textarea>
           <div class="composer-actions">
+            <button id="model-picker" class="model-picker" type="button"
+                    title="切换当前会话模型（输入 /model 也可打开）">
+              <span id="model-name">模型…</span><span class="model-caret">▾</span>
+            </button>
             <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+J 终端 · Ctrl+K 搜索</span>
             <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden multiple>
             <button id="image-btn" class="btn btn-subtle" type="button" title="上传图片（PNG/JPEG/GIF/WebP，最大 4 MB）">🖼 图片</button>
@@ -60,17 +64,6 @@
           <div class="toolbar-group">
             <input id="steer" type="text" placeholder="运行中插话（下一轮生效）">
             <button id="steer-send" class="btn btn-subtle" type="button">插话</button>
-          </div>
-          <div class="toolbar-group model-group">
-            <label for="model">模型</label>
-            <input id="model" type="text" placeholder="模型名" aria-label="目标模型名">
-            <select id="provider" aria-label="目标协议">
-              <option value="">当前协议</option>
-              <option value="chat">chat</option>
-              <option value="anthropic">anthropic</option>
-            </select>
-            <button id="model-switch" class="btn btn-subtle" type="button"
-                    title="仅切换当前会话的模型/协议，不修改全局配置">切换</button>
           </div>
           <div class="toolbar-group rewind-group">
             <label for="turn">仅对话回退到</label>

@@ -37,6 +37,31 @@ PRESETS = [
      "base_url": "", "model": ""},
 ]
 
+# Models commonly offered by each configured service, shown in the model picker.
+MODEL_CATALOG = {
+    "api.deepseek.com": ["deepseek-chat", "deepseek-reasoner"],
+    "api.openai.com": ["gpt-4o", "gpt-4o-mini", "o3-mini", "o1"],
+    "api.anthropic.com": ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
+    "dashscope.aliyuncs.com": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen3-coder-plus"],
+    "127.0.0.1:11434": ["qwen2.5-coder", "llama3.3", "deepseek-r1"],
+    "localhost:11434": ["qwen2.5-coder", "llama3.3", "deepseek-r1"],
+}
+
+
+def suggested_models(provider: str, base_url: str, current: str = "") -> list[str]:
+    """Models likely available on the configured service, with the current model first."""
+    parsed = urlparse(base_url)
+    host = (parsed.hostname or "").lower()
+    key = f"{host}:{parsed.port}" if parsed.port else host
+    candidates = MODEL_CATALOG.get(key, [])
+    if not candidates and provider == "anthropic":
+        candidates = MODEL_CATALOG["api.anthropic.com"]
+    models: list[str] = []
+    for name in [current, *candidates]:
+        if name and name not in models:
+            models.append(name)
+    return models
+
 STR_FIELDS = {
     "provider", "base_url", "model", "api_key", "api_key_env",
     "reasoning_effort", "reasoning_summary", "service_tier",

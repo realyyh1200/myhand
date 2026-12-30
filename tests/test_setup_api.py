@@ -202,3 +202,21 @@ def test_api_sessions_show_human_titles(server):
     titles = [s["title"] for s in sessions]
     assert "当前在哪个目录下" in titles
     assert all("<context>" not in t and sid not in t for t in titles)
+
+
+def test_model_picker_catalog(server):
+    from myhand.config_api import suggested_models
+
+    model, _httpd, token, base, _tmp = server
+    request(base, token, "/api/config", "POST", {
+        "provider": "chat", "base_url": "https://api.deepseek.com", "model": "deepseek-chat",
+        "api_key": "sk-picker", "request_timeout_s": 30,
+    })
+    sid = request(base, token, "/api/sessions")[1]["sessions"][0]["id"]
+    status, info = request(base, token, f"/api/model?session={sid}")
+    assert status == 200
+    assert info["model"] == "deepseek-chat"
+    assert info["models"][0] == "deepseek-chat"
+    assert "deepseek-reasoner" in info["models"]
+    assert info["running"] is False
+    assert suggested_models("chat", "https://example.com/v1", "custom-model") == ["custom-model"]
