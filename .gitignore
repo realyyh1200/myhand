@@ -39,3 +39,9 @@ desktop/.pyinstaller/
 # Crash dumps and logs
 *.stackdump
 *.log
+
+# SWE-bench local run artifacts
+/bench/
+/logs/
+/myhand-*.json
+/freehand-*.json

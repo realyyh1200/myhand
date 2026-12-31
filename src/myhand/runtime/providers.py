@@ -942,11 +942,15 @@ class ChatCompletionsProvider(_BaseProvider):
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         content = message.get("content")
+        reasoning = message.get("reasoning_content") or message.get("reasoning")
         if listener and isinstance(content, str) and content:
             listener("text", content)
         tool_calls = [self._parse_tool_call(item) for item in message.get("tool_calls") or []]
+        assistant: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": tool_calls}
+        if isinstance(reasoning, str) and reasoning:
+            assistant["thinking"] = reasoning
         result: dict[str, Any] = {
-            "assistant": {"role": "assistant", "content": content, "tool_calls": tool_calls},
+            "assistant": assistant,
             "usage": data.get("usage") or {},
         }
         if data.get("input_transformations"):
@@ -959,6 +963,7 @@ class ChatCompletionsProvider(_BaseProvider):
         listener: Callable[[str, str], None] | None,
     ) -> dict[str, Any]:
         text_parts: list[str] = []
+        reasoning_parts: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] = {}
         saw_done = False
@@ -985,6 +990,9 @@ class ChatCompletionsProvider(_BaseProvider):
                     text_parts.append(piece)
                     if listener:
                         listener("text", piece)
+                reason = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(reason, str) and reason:
+                    reasoning_parts.append(reason)
                 for raw_call in delta.get("tool_calls") or []:
                     index = int(raw_call.get("index") or 0)
                     acc = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
@@ -1006,8 +1014,13 @@ class ChatCompletionsProvider(_BaseProvider):
             )
             for i in sorted(calls)
         ]
+        assistant: dict[str, Any] = {
+            "role": "assistant", "content": "".join(text_parts) or None, "tool_calls": tool_calls,
+        }
+        if reasoning_parts:
+            assistant["thinking"] = "".join(reasoning_parts)
         result: dict[str, Any] = {
-            "assistant": {"role": "assistant", "content": "".join(text_parts) or None, "tool_calls": tool_calls},
+            "assistant": assistant,
             "usage": usage,
         }
         if transformations:

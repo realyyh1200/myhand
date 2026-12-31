@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from fakes import FakeModelServer, text_response, tool_call_response
+from fakes import FakeModelServer, sse_chunks, text_response, tool_call_response
 from myhand.config import ConfigError, load_config
 from myhand.runtime.agent import Agent
 from myhand.runtime.images import freeze_image
@@ -184,3 +184,40 @@ def test_image_max_bytes_configurable(tmp_path):
     assert ref["mime"] == "image/png"
     with pytest.raises(ValueError, match="too large"):
         freeze_image(raw, tmp_path / "s", max_bytes=len(raw) - 1)
+
+
+def test_chat_digest_keeps_reasoning_content_in_json_and_stream():
+    provider = _chat_provider("https://api.deepseek.com")
+    raw = json.dumps({
+        "choices": [{"message": {"role": "assistant", "content": "ok",
+                                 "reasoning_content": "let me check"}}],
+        "usage": {"prompt_tokens": 10},
+    }).encode()
+    assert provider._digest_json(raw, None)["assistant"]["thinking"] == "let me check"
+
+    lines = sse_chunks(
+        {"choices": [{"delta": {"reasoning_content": "step "}}]},
+        {"choices": [{"delta": {"reasoning_content": "one", "content": "done"}}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+    ).body().splitlines(keepends=True)
+    digest = provider._digest_stream(lines, None)
+    assert digest["assistant"]["thinking"] == "step one"
+    assert digest["assistant"]["content"] == "done"
+
+
+def test_chat_reasoning_content_survives_round_trip(tmp_path):
+    first = tool_call_response("echo hi")
+    first["choices"][0]["message"]["reasoning_content"] = "step 1"
+    server = FakeModelServer([first, text_response("done")])
+    second_request: list[dict[str, Any]] = []
+    server.on_request = lambda n, body: second_request.append(body) if n == 2 else None
+    try:
+        provider = ChatCompletionsProvider(server.url, "deepseek-flash", max_retries=0)
+        agent = Agent(tmp_path / "s", provider)
+        assert agent.run("task")[0] == "done"
+    finally:
+        server.close()
+    assistants = [m for m in second_request[0]["messages"] if m["role"] == "assistant"]
+    assert assistants[0]["reasoning_content"] == "step 1"
+    stored = [i for i in agent.items if i.get("role") == "assistant"]
+    assert stored[0]["thinking"] == "step 1"
