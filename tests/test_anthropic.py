@@ -94,7 +94,7 @@ def test_anthropic_stream_runs_agent_and_sends_messages_api(tmp_path):
         assert headers["anthropic-version"] == "2023-06-01"
         first = server.requests[0]
         assert first["stream"] is True and first["max_tokens"] == 128000
-        assert "工具：`bash`" in first["system"]
+        assert "Tool: bash." in first["system"]
         assert first["tools"][0]["name"] == "bash"
         assert "command" in first["tools"][0]["input_schema"]["properties"]
         assert first["messages"][0]["content"][0]["text"] == "say hi"
