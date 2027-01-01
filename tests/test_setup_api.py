@@ -209,14 +209,14 @@ def test_model_picker_catalog(server):
 
     model, _httpd, token, base, _tmp = server
     request(base, token, "/api/config", "POST", {
-        "provider": "chat", "base_url": "https://api.deepseek.com", "model": "deepseek-chat",
+        "provider": "chat", "base_url": "https://api.deepseek.com", "model": "deepseek-flash",
         "api_key": "sk-picker", "request_timeout_s": 30,
     })
     sid = request(base, token, "/api/sessions")[1]["sessions"][0]["id"]
     status, info = request(base, token, f"/api/model?session={sid}")
     assert status == 200
-    assert info["model"] == "deepseek-chat"
-    assert info["models"][0] == "deepseek-chat"
-    assert "deepseek-reasoner" in info["models"]
+    assert info["model"] == "deepseek-flash"
+    assert info["models"][0] == "deepseek-flash"
+    assert "deepseek-v4-pro" in info["models"]
     assert info["running"] is False
     assert suggested_models("chat", "https://example.com/v1", "custom-model") == ["custom-model"]

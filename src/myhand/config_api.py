@@ -24,27 +24,27 @@ from .settings import home_dir, read_settings, settings_path, write_settings
 
 PRESETS = [
     {"id": "deepseek", "name": "DeepSeek", "provider": "chat",
-     "base_url": "https://api.deepseek.com", "model": "deepseek-chat"},
+     "base_url": "https://api.deepseek.com", "model": "deepseek-flash"},
     {"id": "openai", "name": "OpenAI", "provider": "chat",
-     "base_url": "https://api.openai.com/v1", "model": "gpt-4o"},
+     "base_url": "https://api.openai.com/v1", "model": "gpt-5.6"},
     {"id": "anthropic", "name": "Anthropic", "provider": "anthropic",
-     "base_url": "https://api.anthropic.com", "model": "claude-sonnet-4-5"},
+     "base_url": "https://api.anthropic.com", "model": "claude-sonnet-5-6"},
     {"id": "qwen", "name": "通义千问", "provider": "chat",
-     "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "model": "qwen-plus"},
+     "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "model": "qwen3.7-plus"},
     {"id": "ollama", "name": "Ollama（本地）", "provider": "chat",
-     "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5-coder"},
+     "base_url": "http://127.0.0.1:11434/v1", "model": "qwen4"},
     {"id": "custom", "name": "自定义 OpenAI 兼容服务", "provider": "chat",
      "base_url": "", "model": ""},
 ]
 
 # Models commonly offered by each configured service, shown in the model picker.
 MODEL_CATALOG = {
-    "api.deepseek.com": ["deepseek-chat", "deepseek-reasoner"],
-    "api.openai.com": ["gpt-4o", "gpt-4o-mini", "o3-mini", "o1"],
-    "api.anthropic.com": ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
-    "dashscope.aliyuncs.com": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen3-coder-plus"],
-    "127.0.0.1:11434": ["qwen2.5-coder", "llama3.3", "deepseek-r1"],
-    "localhost:11434": ["qwen2.5-coder", "llama3.3", "deepseek-r1"],
+    "api.deepseek.com": ["deepseek-flash", "deepseek-v4-pro"],
+    "api.openai.com": ["gpt-6-astra", "gpt-5.6", "gpt-5.6-terra", "gpt-5.6-luna"],
+    "api.anthropic.com": ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
+    "dashscope.aliyuncs.com": ["qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3-coder-flash"],
+    "127.0.0.1:11434": ["qwen4", "qwen3.6", "gpt-oss", "llama3.1"],
+    "localhost:11434": ["qwen4", "qwen3.6", "gpt-oss", "llama3.1"],
 }
 
 
