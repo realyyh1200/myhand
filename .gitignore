@@ -45,3 +45,4 @@ desktop/.pyinstaller/
 /logs/
 /myhand-*.json
 /freehand-*.json
+/deepseek__*.json

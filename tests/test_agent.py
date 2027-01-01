@@ -74,6 +74,15 @@ def test_external_transcript_edit_is_loaded(fake_server, tmp_path):
     assert any("continue" in str(msg.get("content")) for msg in second_messages)
 
 
+def test_tool_bash_output_is_not_duplicated(fake_server, tmp_path):
+    agent = make_agent(fake_server, tmp_path)
+
+    result = agent.tool_bash("printf 'hello\\n'", timeout_s=10)
+
+    assert result.startswith("hello\n[exit 0,")
+    assert result.count("hello") == 1
+
+
 def test_bash_timeout_kills_process(tmp_path):
     agent = make_agent(FakeModelServer(), tmp_path)
 

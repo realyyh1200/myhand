@@ -929,6 +929,7 @@ class Agent:
         self._keepalive_refreshes = 0
         deadline = now() + timeout_s
         raw = b""
+        completed = False
         try:
             while True:
                 remaining = deadline - now()
@@ -943,15 +944,18 @@ class Agent:
                 step = self._cache_keepalive_step(proc, deadline, remaining)
                 try:
                     raw, _ = proc.communicate(timeout=min(0.2, remaining, step))
+                    completed = True
                     break
                 except subprocess.TimeoutExpired:
                     continue
-            try:
-                tail, _ = proc.communicate(timeout=2)
-                raw = (raw or b"") + (tail or b"")
-            except subprocess.TimeoutExpired:
-                # A grandchild may still hold the stdout pipe after the tree was killed.
-                pass
+            if not completed:
+                # Only a killed/interrupted command needs a final drain; calling
+                # communicate() again after success would replay cached stdout.
+                try:
+                    raw, _ = proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    # A grandchild may still hold the stdout pipe after the tree was killed.
+                    pass
         finally:
             self._proc = None
         elapsed = now() - started

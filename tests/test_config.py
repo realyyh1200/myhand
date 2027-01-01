@@ -21,6 +21,16 @@ def test_example_config_reads_key_from_env():
     assert "sk-secret-value" not in repr(cfg)
 
 
+def test_reasoning_effort_defaults_to_high(tmp_path):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(json.dumps({"model": "deepseek-flash"}), encoding="utf-8")
+
+    assert load_config(cfg_path, environ={}, require_key=False).reasoning_effort == "high"
+    assert load_config(cfg_path, {"reasoning_effort": "none"}, environ={}, require_key=False).reasoning_effort == "none"
+    assert load_config(cfg_path, environ={"MYHAND_REASONING_EFFORT": "low"}, require_key=False).reasoning_effort == "low"
+    assert load_config(cfg_path, environ={"MYHAND_REASONING_EFFORT": ""}, require_key=False).reasoning_effort is None
+
+
 def test_missing_remote_key_fails_clearly():
     with pytest.raises(ConfigError, match="MYHAND_API_KEY"):
         load_config(EXAMPLE_CONFIG, environ={})

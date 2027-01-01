@@ -264,7 +264,9 @@ def load_config(
     if not isinstance(pricing, dict):
         raise ConfigError("pricing must be an object mapping rate names to numbers")
 
-    effort = _optional_str(data.get("reasoning_effort"), "reasoning_effort")
+    effort = _optional_str(
+        data.get("reasoning_effort", Config.reasoning_effort), "reasoning_effort"
+    )
     if effort is not None and effort not in {"none", "off", "low", "medium", "high", "xhigh", "max"}:
         raise ConfigError("reasoning_effort must be one of none/off/low/medium/high/xhigh/max")
     send_reasoning = str(data.get("send_reasoning", "auto")).lower()
