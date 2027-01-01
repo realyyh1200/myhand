@@ -44,15 +44,17 @@
       const top = el('div', 'wb-side-top');
       const make = (label, icon, cls, fn) => {
         const b = el('button', `wb-action ${cls || ''}`); b.type = 'button';
-        b.appendChild(el('span', 'wb-ico', icon));
+        const ico = el('span', 'wb-ico');
+        ico.appendChild(window.MyHandIcons.ui(icon, 'ui-i-sm'));
+        b.appendChild(ico);
         b.appendChild(el('span', '', label));
         b.onclick = fn;
         top.appendChild(b);
         return b;
       };
-      make(window.MyHandI18n.t('new.chat'), '＋', 'primary', () => this.onSession(null));
-      make(window.MyHandI18n.t('search'), '⌕', '', () => this.openSearch());
-      this.activityBtn = make(window.MyHandI18n.t('activity'), '◉', '', () => this.showActivity());
+      make(window.MyHandI18n.t('new.chat'), 'plus', 'primary', () => this.onSession(null));
+      make(window.MyHandI18n.t('search'), 'search', '', () => this.openSearch());
+      this.activityBtn = make(window.MyHandI18n.t('activity'), 'activity', '', () => this.showActivity());
       bar.appendChild(top);
       this.nav = el('div', 'wb-nav');
       bar.appendChild(this.nav);
@@ -65,14 +67,16 @@
       const right = document.querySelector('.topbar-right');
       const group = el('div', 'wb-header-actions');
       const make = (title, icon, id) => {
-        const b = el('button', 'btn btn-icon', icon); b.type = 'button'; b.title = title; b.id = id;
+        const b = el('button', 'btn btn-icon'); b.type = 'button'; b.title = title;
+        b.setAttribute('aria-label', title); b.id = id;
+        b.appendChild(window.MyHandIcons.ui(icon));
         group.appendChild(b); return b;
       };
-      this.sessionBtn = make(window.MyHandI18n.t('session.menu'), '☰', 'wb-menu-session');
+      this.sessionBtn = make(window.MyHandI18n.t('session.menu'), 'menu', 'wb-menu-session');
       this.sessionBtn.onclick = (e) => { e.stopPropagation(); this.toggleMenu('session', this.sessionBtn); };
-      this.overviewBtn = make(window.MyHandI18n.t('overview'), '▦', 'wb-menu-overview');
+      this.overviewBtn = make(window.MyHandI18n.t('overview'), 'grid', 'wb-menu-overview');
       this.overviewBtn.onclick = (e) => { e.stopPropagation(); this.toggleMenu('overview', this.overviewBtn); };
-      this.panelBtn = make(window.MyHandI18n.t('side.panel'), '▤', 'wb-toggle-panel');
+      this.panelBtn = make(window.MyHandI18n.t('side.panel'), 'panel', 'wb-toggle-panel');
       this.panelBtn.onclick = () => this.panels.toggle();
       right.prepend(group);
     }
@@ -215,7 +219,9 @@
       const box = el('div', 'wb-rows');
       for (const [name, items] of groups) {
         const folder = el('div', 'wb-project');
-        folder.appendChild(el('span', 'wb-ico', '▸'));
+        const folderIco = el('span', 'wb-ico');
+        folderIco.appendChild(window.MyHandIcons.ui('chevron-right', 'ui-i-xs'));
+        folder.appendChild(folderIco);
         folder.appendChild(el('span', '', name));
         box.appendChild(folder);
         box.appendChild(this.sessionRows(items));
@@ -231,8 +237,10 @@
         btn.type = 'button'; btn.title = label;
         btn.onclick = () => this.onSession(s.id);
         row.appendChild(btn);
-        if (s.running) row.appendChild(el('span', 'wb-running', '●'));
-        const more = el('button', 'wb-row-more', '⋯'); more.type = 'button';
+        if (s.running) row.appendChild(el('span', 'wb-running', ''));
+        const more = el('button', 'wb-row-more'); more.type = 'button';
+        more.title = '会话操作'; more.setAttribute('aria-label', '会话操作');
+        more.appendChild(window.MyHandIcons.ui('more'));
         more.onclick = (e) => { e.stopPropagation(); this.rowMenu(e, s); };
         row.appendChild(more);
         row.oncontextmenu = (e) => { e.preventDefault(); this.rowMenu(e, s); };
@@ -414,7 +422,9 @@
       const box = el('div', 'wb-dialog');
       const head = el('div', 'wb-dialog-head');
       head.appendChild(el('strong', '', title));
-      const close = el('button', 'btn btn-ghost', '×'); close.type = 'button';
+      const close = el('button', 'wb-dialog-close'); close.type = 'button';
+      close.title = '关闭'; close.setAttribute('aria-label', '关闭');
+      close.appendChild(window.MyHandIcons.ui('close'));
       close.onclick = () => this.closeOverlay();
       head.appendChild(close);
       box.appendChild(head);

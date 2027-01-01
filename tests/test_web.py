@@ -186,6 +186,8 @@ def test_cli_session_appears_in_history_and_can_continue_in_web(web_server, tmp_
     final = json.loads(request(base, token, f"/api/state?session={sid}")[1])
     assert [item.get("content") for item in final["items"]][:2] == ["from cli", "cli done"]
     assert final["items"][-2]["content"] == "continued"
+    assert final["items"][-3].get("origin") == "user"
+    assert "origin" not in final["items"][0]
     assert final["meta"]["turn"] == 2
 
 
@@ -290,7 +292,7 @@ def test_web_rewind_both_restores_files(web_server, tmp_path):
     assert payload["what"] == "both" and payload["removed"] == 5
     assert payload["restore"]["restored"] >= 1
     assert target.read_text(encoding="utf-8") == "v1"
-    assert "restore-files" in (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    assert "rewind-group" not in (WEB_DIR / "index.html").read_text(encoding="utf-8")
     assert "'both'" in (WEB_DIR / "app.js").read_text(encoding="utf-8")
 
 

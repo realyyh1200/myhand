@@ -143,7 +143,7 @@ function createWindow() {
     minWidth: 640, minHeight: 480,
     show: false,
     title: 'MyHand',
-    backgroundColor: '#16181d',
+    backgroundColor: '#0f0f11',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

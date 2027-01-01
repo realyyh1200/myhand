@@ -45,6 +45,34 @@ def test_send_and_rewind(tmp_path):
         server.close()
 
 
+def test_rewind_before_drops_the_selected_prompt(tmp_path):
+    """Codex-style message rewind: cut before the prompt of the chosen turn."""
+    server = FakeModelServer(
+        [tool_call_response("echo one"), text_response("first done"), text_response("second done")]
+    )
+    try:
+        ctrl = make_controller(server, tmp_path)
+        assert ctrl.send("task")[0] == "done"
+        assert ctrl.send("task 2")[0] == "done"
+        items = read_transcript(ctrl)
+        assert ctrl.agent.meta["turn"] == 3
+
+        removed = ctrl.rewind(2, "conversation", before=True)
+
+        assert ctrl.agent.meta["turn"] == 1
+        assert len(read_transcript(ctrl)) == len(items) - removed
+        kept = read_transcript(ctrl)
+        assert kept[-1]["role"] == "harness" and kept[-1]["content"].startswith("[harness] turn 1 |")
+        assert not any(item.get("content") == "task 2" for item in kept)
+
+        assert ctrl.rewind(1, "conversation", before=True) == len(kept)
+        final = read_transcript(ctrl)
+        assert final == []
+        assert ctrl.agent.meta["turn"] == 0
+    finally:
+        server.close()
+
+
 def test_steer_injects_message_before_next_model_call(tmp_path):
     server = FakeModelServer([tool_call_response("echo one"), text_response("ack")])
     try:

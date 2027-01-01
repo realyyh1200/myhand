@@ -9,7 +9,7 @@
     jpg: ['▣', 'img'], jpeg: ['▣', 'img'], gif: ['▣', 'img'], webp: ['▣', 'img'],
     pdf: ['PDF', 'pdf'], zip: ['ZIP', 'arch'], gz: ['GZ', 'arch'],
     rs: ['RS', 'code'], go: ['GO', 'code'], c: ['C', 'code'], cpp: ['C+', 'code'],
-    java: ['JV', 'code'], rb: ['RB', 'code'], lock: ['🔒', 'cfg'],
+    java: ['JV', 'code'], rb: ['RB', 'code'], lock: ['LK', 'cfg'],
   };
   window.MyHandIcons = {
     info(name) {

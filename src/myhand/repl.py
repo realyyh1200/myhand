@@ -433,7 +433,7 @@ def _cmd_image(repl: Repl, args: str) -> None:
     ref = freeze_image(image_path.read_bytes(), repl.controller.agent.session, max_bytes=repl.image_max_bytes)
     agent = repl.controller.agent
     agent.load_transcript_if_edited()
-    agent.items.append({"role": "user", "content": caption or f"[image: {image_path.name}]", "images": [ref]})
+    agent.items.append({"role": "user", "content": caption or f"[image: {image_path.name}]", "images": [ref], "origin": "user"})
     agent.save_transcript()
     repl.err(f"已加载图片：{image_path.name}")
 

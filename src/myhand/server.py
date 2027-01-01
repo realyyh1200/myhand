@@ -40,6 +40,7 @@ STATIC_FILES = {
     "/state.js": ("state.js", "application/javascript; charset=utf-8"),
     "/suggestions.js": ("suggestions.js", "application/javascript; charset=utf-8"),
     "/file-icons.js": ("file-icons.js", "application/javascript; charset=utf-8"),
+    "/icons.js": ("icons.js", "application/javascript; charset=utf-8"),
     "/file-icons.css": ("file-icons.css", "text/css; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
@@ -376,10 +377,10 @@ class Hub:
         session.emit("state", session.state())
         return state
 
-    def rewind(self, sid: str, turn: int, what: str = "conversation") -> tuple[int, dict[str, int] | None]:
+    def rewind(self, sid: str, turn: int, what: str = "conversation", *, before: bool = False) -> tuple[int, dict[str, int] | None]:
         session = self.get(sid)
         assert session.controller is not None
-        removed = session.controller.rewind(turn, what)
+        removed = session.controller.rewind(turn, what, before=before)
         session.emit("state", session.state())
         return removed, session.controller.last_restore
 
@@ -394,7 +395,7 @@ class Hub:
             agent = controller.agent
             ref = freeze_image(raw, agent.session, mime=mime or None, max_bytes=self.config.image_max_bytes)
             agent.load_transcript_if_edited()
-            agent.items.append({"role": "user", "content": text.strip() or "[image]", "images": [ref]})
+            agent.items.append({"role": "user", "content": text.strip() or "[image]", "images": [ref], "origin": "user"})
             agent.save_transcript()
             state = session.state()
         session.emit("state", state)
@@ -641,6 +642,8 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                     self.send_response(200)
                     self.send_header("Content-Type", content_type)
                     self.send_header("Content-Length", str(len(body)))
+                    # Local server: always revalidate so UI edits show up on refresh.
+                    self.send_header("Cache-Control", "no-cache")
                     self.end_headers()
                     self.wfile.write(body)
                 else:
@@ -716,8 +719,9 @@ def make_server(cwd: Path, port: int, config: Config) -> tuple[ThreadingHTTPServ
                     self._json(200, {"ok": True, **state})
                 elif path == "/api/rewind":
                     what = str(body.get("what") or "conversation")
-                    removed, restore = hub.rewind(str(body.get("session")), int(body["turn"]), what)
-                    self._json(200, {"removed": removed, "what": what, "restore": restore})
+                    before = bool(body.get("before"))
+                    removed, restore = hub.rewind(str(body.get("session")), int(body["turn"]), what, before=before)
+                    self._json(200, {"removed": removed, "what": what, "before": before, "restore": restore})
                 elif path.startswith("/api/workbench/"):
                     action = path[len("/api/workbench/"):]
                     self._json(200, hub.workbench.post(action, body))

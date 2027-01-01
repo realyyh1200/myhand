@@ -51,7 +51,7 @@ class Controller:
         if not text.strip() or self._running:
             raise RuntimeError("controller is busy")
         self.agent.load_transcript_if_edited()
-        self.agent.items.append({"role": "user", "content": text.strip()})
+        self.agent.items.append({"role": "user", "content": text.strip(), "origin": "user"})
         self.agent.save_transcript()
 
     def send(self, text: str) -> tuple[str, str]:
@@ -139,12 +139,18 @@ class Controller:
         settings["reasoning_effort"] = effort
         return effort or "(default)"
 
-    def rewind(self, turn: int, what: str = "conversation") -> int:
+    def rewind(self, turn: int, what: str = "conversation", *, before: bool = False) -> int:
         """Rewind to the end of `turn`.
 
         `what="conversation"` only truncates the transcript; `what="both"` also
         restores workdir files from the turn-boundary snapshot. Returns the number
         of removed transcript items; file restore stats are in `self.last_restore`.
+
+        With `before=True` (Codex-style message rewind) the transcript is cut
+        *before* the prompt of `turn`: that prompt and everything after it are
+        removed. Rewinding before turn 1 keeps only the injected context carrier,
+        so the model still sees the environment block while the prompt goes back
+        to the composer.
         """
         if what not in {"conversation", "both"}:
             raise ValueError(f"invalid rewind scope: {what!r}")
@@ -153,27 +159,40 @@ class Controller:
         gate = self.agent._last_snap
         if gate is not None:
             gate.wait(timeout=10)
+        target = turn - 1 if before else turn
         with self.agent.lock:
             restored: dict[str, int] | None = None
             if what == "both":
                 if self.agent.snapshots is None:
                     raise ValueError("file snapshots disabled: no workdir configured")
                 # Restore files first so a snapshot failure leaves the transcript intact.
-                restored = self.agent.snapshots.restore(turn)
+                restored = self.agent.snapshots.restore(target)
             self.agent.load_transcript_if_edited()
             items = list(self.agent.items)
-            if turn == 0:
-                index = 0 if items else -1
+            if target <= 0:
+                first = items[0] if items else None
+                prefix = self.agent.context_prefix
+                if before:
+                    # Keep only the injected context carrier (the model needs the
+                    # environment block); the prompt itself goes back to the composer.
+                    if (prefix and isinstance(first, dict)
+                            and isinstance(first.get("content"), str)
+                            and first["content"].startswith(prefix)):
+                        self.agent.items = [{**first, "content": prefix}]
+                    else:
+                        self.agent.items = []
+                else:
+                    self.agent.items = items[:1]
             else:
-                marker = f"[harness] turn {turn} |"
+                marker = f"[harness] turn {target} |"
                 index = None
                 for pos, item in enumerate(items):
                     if item.get("role") == "harness" and str(item.get("content", "")).startswith(marker):
                         index = pos
                 if index is None:
-                    raise ValueError(f"turn {turn} not found in transcript")
-            self.agent.items = items[: index + 1]
-            self.agent.meta["turn"] = turn
+                    raise ValueError(f"turn {target} not found in transcript")
+                self.agent.items = items[: index + 1]
+            self.agent.meta["turn"] = target
             self.agent.edited_pending = False
             self.agent.save_transcript()
             self.agent.save_last_good(self.agent.items)

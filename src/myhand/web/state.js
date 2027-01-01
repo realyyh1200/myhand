@@ -54,11 +54,52 @@
   };
 
   /* The injected <context> block is for the model, not the human chat view. */
+  function contentParts(content) {
+    if (!Array.isArray(content)) {
+      return { text: content == null ? '' : String(content), images: [] };
+    }
+    const texts = [];
+    const images = [];
+    for (const part of content) {
+      if (typeof part === 'string') { texts.push(part); continue; }
+      if (!part || typeof part !== 'object') continue;
+      const type = part.type;
+      if (type === 'text' || type === 'input_text') {
+        texts.push(String(part.text || ''));
+      } else if (type === 'image_url' || type === 'input_image' || type === 'image') {
+        let url = '';
+        let mime = 'image';
+        if (type === 'image') {
+          const source = part.source || {};
+          if (source.type === 'base64' && source.data) {
+            mime = String(source.media_type || 'image/png');
+            url = `data:${mime};base64,${source.data}`;
+          } else if (source.type === 'url' && source.url) {
+            url = String(source.url);
+          }
+        } else {
+          const ref = part.image_url;
+          url = typeof ref === 'string' ? ref : (ref && (ref.url || ref.data)) || '';
+          if (typeof url !== 'string') url = '';
+        }
+        if (!url) continue;
+        const match = /^data:([^;]+);base64,/.exec(url);
+        if (match) mime = match[1];
+        else if (part.mime) mime = String(part.mime);
+        images.push({ mime, url });
+      }
+    }
+    return { text: texts.join(''), images };
+  }
+
   window.myhandDisplayContent = function (content) {
-    const text = content == null ? '' : String(content);
+    const text = contentParts(content).text;
     if (!text.startsWith('<context>\n<environment>\n')) return text;
     const endTag = '\n</context>\n\n';
     const end = text.indexOf(endTag);
     return end < 0 ? text : text.slice(end + endTag.length);
+  };
+  window.myhandContentImages = function (content) {
+    return contentParts(content).images;
   };
 })();

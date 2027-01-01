@@ -15,8 +15,10 @@
       box.hidden = true;
       const label = document.createElement('span');
       label.className = 'tl-label';
-      const prev = document.createElement('button'); prev.type = 'button'; prev.textContent = '↑'; prev.title = '上一条用户消息 (Alt+↑)';
-      const next = document.createElement('button'); next.type = 'button'; next.textContent = '↓'; next.title = '下一条用户消息 (Alt+↓)';
+      const prev = document.createElement('button'); prev.type = 'button'; prev.title = '上一条用户消息 (Alt+↑)';
+      prev.setAttribute('aria-label', '上一条用户消息'); prev.appendChild(window.MyHandIcons.ui('arrow-up', 'ui-i-sm'));
+      const next = document.createElement('button'); next.type = 'button'; next.title = '下一条用户消息 (Alt+↓)';
+      next.setAttribute('aria-label', '下一条用户消息'); next.appendChild(window.MyHandIcons.ui('arrow-down', 'ui-i-sm'));
       const latest = document.createElement('button'); latest.type = 'button'; latest.textContent = '回到最新';
       latest.onclick = () => { this.following = true; this.unseen = 0; this.onJump(-1); this.draw(); };
       prev.onclick = () => this.step(-1);
@@ -28,7 +30,10 @@
     update(items, atBottom) {
       this.anchors = [];
       (items || []).forEach((item, index) => {
-        if (item.role === 'user' && item.content) {
+        // Only genuine human input is a jump anchor; model-written "user" items are not.
+        const human = item.role === 'user' && item.content
+          && (item.origin === 'user' || (item.origin === undefined && typeof item.content === 'string'));
+        if (human) {
           const node = this.container.querySelector(`.msg[data-index="${index}"]`);
           if (node) this.anchors.push({ index, text: window.myhandDisplayContent(item.content).slice(0, 40), node });
         }

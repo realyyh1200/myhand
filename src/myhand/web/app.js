@@ -7,6 +7,9 @@ let queued = [];
 const ui = {};
 
 const $ = (id) => document.getElementById(id);
+const livePanel = $('live-panel');
+const liveEl = $('live');
+const liveTitle = $('live-title');
 
 function withToken(path) {
   const sep = path.includes('?') ? '&' : '?';
@@ -86,8 +89,8 @@ function showEmptyState() {
   box.textContent = '';
   const wrap = el('div', 'empty-state');
   wrap.appendChild(el('div', 'empty-mark', 'M'));
-  wrap.appendChild(el('h1', '', '给 MyHand 一个任务'));
-  wrap.appendChild(el('p', '', '它只有一个 bash 工具，会自己读写上下文，并把每一步显示在这里。'));
+  wrap.appendChild(el('h1', '', '今天想构建什么？'));
+  wrap.appendChild(el('p', '', 'MyHand 只有一个 bash 工具，会自己读写上下文，并把每一步展示在这里。'));
   const suggestions = el('div', 'suggestions');
   for (const text of ['列出当前目录文件', '查看 git status', '解释一下项目结构']) {
     const btn = el('button', 'suggestion', text);
@@ -97,6 +100,20 @@ function showEmptyState() {
   }
   wrap.appendChild(suggestions);
   box.appendChild(wrap);
+}
+
+function appendPendingUser(text) {
+  const box = $('messages');
+  removeEmptyState();
+  const node = el('div', 'msg user pending');
+  node.dataset.pending = '1';
+  node.appendChild(el('div', 'role', '你'));
+  const body = el('div', 'body md');
+  body.innerHTML = MyHandMarkdown.renderMarkdown(text);
+  node.appendChild(body);
+  box.appendChild(node);
+  scrollBottom(true);
+  return node;
 }
 
 function addNotice(text) {
@@ -115,12 +132,28 @@ function setRunning(value) {
 }
 
 function clearLive() {
-  $('live').textContent = '';
-  $('live-panel').classList.remove('active');
+  if (!livePanel) return;
+  liveEl.textContent = '';
+  livePanel.classList.remove('active');
 }
 
-function showLive() {
-  $('live-panel').classList.add('active');
+function resetLive(title) {
+  if (!livePanel) return;
+  liveEl.textContent = '';
+  liveTitle.textContent = title || '正在输出…';
+  livePanel.classList.add('active');
+}
+
+function showLive(title) {
+  if (!livePanel) return;
+  if (title) liveTitle.textContent = title;
+  livePanel.classList.add('active');
+}
+
+function appendLive(text) {
+  if (!livePanel) return;
+  liveEl.textContent += text;
+  liveEl.scrollTop = liveEl.scrollHeight;
 }
 
 function toolCommands(items) {
@@ -163,31 +196,86 @@ function renderState(state) {
   if (!items.length) showEmptyState();
 
   const commands = toolCommands(items);
+  const isHumanInput = (item) => item.role === 'user'
+    && (item.origin === 'user' || (item.origin === undefined && typeof item.content === 'string'));
+  // Codex-style rewind: map each genuine user message to the turn that processed it,
+  // so "回退到这条消息之前" can cut the transcript right before the selected prompt.
+  const turnAfter = new Map();
+  let pendingUser = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.role === 'harness') {
+      const m = /^\[harness\] turn (\d+)/.exec(String(it.content || ''));
+      if (m) {
+        for (const idx of pendingUser) turnAfter.set(idx, Number(m[1]));
+        pendingUser = [];
+      }
+    } else if (it.role === 'user' && isHumanInput(it)) {
+      pendingUser.push(i);
+    }
+  }
+  const appendThumbs = (box, item) => {
+    const inlineImages = window.myhandContentImages(item.content);
+    if (!(item.images && item.images.length) && !inlineImages.length) return;
+    const thumbs = el('div', 'thumbs');
+    for (const image of item.images || []) {
+      if (!image.blob) continue;
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.alt = image.mime || 'image';
+      img.src = withToken(
+        `/api/blob?session=${encodeURIComponent(sessionId)}&blob=${encodeURIComponent(image.blob)}`
+      );
+      thumbs.appendChild(img);
+    }
+    for (const image of inlineImages) {
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.alt = image.mime || 'image';
+      img.src = image.url;
+      thumbs.appendChild(img);
+    }
+    box.appendChild(thumbs);
+  };
   items.forEach((item, index) => {
     const role = item.role || 'unknown';
-    const content = role === 'user'
+    const content = role === 'user' || role === 'assistant'
       ? window.myhandDisplayContent(item.content)
       : item.content == null ? '' : String(item.content);
-    if (role === 'user' || role === 'assistant') {
+    if (role === 'user' && !isHumanInput(item)) {
+      // The model wrote this "user" item into transcript.json itself (e.g. a preview image):
+      // render it on the model side instead of pretending the person typed it.
+      const box = el('div', 'msg injected');
+      box.dataset.index = String(index);
+      box.appendChild(el('div', 'role', '模型写入'));
+      const body = el('div', 'body md');
+      body.innerHTML = MyHandMarkdown.renderMarkdown(content);
+      box.appendChild(body);
+      appendThumbs(box, item);
+      container.appendChild(box);
+    } else if (role === 'user' || role === 'assistant') {
       const box = el('div', `msg ${role}`);
       box.dataset.index = String(index);
       box.appendChild(el('div', 'role', role === 'user' ? '你' : '模型'));
       const body = el('div', 'body md');
       body.innerHTML = MyHandMarkdown.renderMarkdown(content);
       box.appendChild(body);
-      if (item.images && item.images.length) {
-        const thumbs = el('div', 'thumbs');
-        for (const image of item.images) {
-          if (!image.blob) continue;
-          const img = document.createElement('img');
-          img.className = 'thumb';
-          img.alt = image.mime || 'image';
-          img.src = withToken(
-            `/api/blob?session=${encodeURIComponent(sessionId)}&blob=${encodeURIComponent(image.blob)}`
-          );
-          thumbs.appendChild(img);
+      appendThumbs(box, item);
+      if (role === 'user') {
+        const turn = turnAfter.get(index);
+        if (turn !== undefined && !state.running) {
+          const btn = el('button', 'msg-rewind');
+          btn.type = 'button';
+          btn.title = '回退到此消息之前：移除该消息及其后的对话，原提示词填回输入框';
+          btn.setAttribute('aria-label', '回退到此消息之前');
+          btn.appendChild(window.MyHandIcons.ui('rewind', 'ui-i-sm'));
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            showRewindMenu(btn, item, turn);
+          };
+          box.appendChild(btn);
+          ui.lastUserMsg = { item, turn };
         }
-        box.appendChild(thumbs);
       }
       if (item.tool_calls && item.tool_calls.length) {
         const details = el('details');
@@ -211,11 +299,8 @@ function renderState(state) {
   ui.lastMeta = meta;
   renderMeter(meta);
   if (ui.timeline) ui.timeline.update(items, false);
-  const turnInput = $('turn');
-  if (!turnInput.value || Number(turnInput.value) > (meta.turn || 1)) {
-    turnInput.value = String(Math.max(1, meta.turn || 1));
-  }
   setRunning(Boolean(state.running));
+  if (livePanel) container.appendChild(livePanel);
   if (items.length) scrollBottom(true);
   else container.scrollTop = 0;
 }
@@ -224,42 +309,55 @@ function handleEvent(event) {
   const type = event.type;
   const data = event.data || {};
   if (type === 'snapshot') {
-    clearLive();
-    renderState(data);
+    // The opening SSE event and manual refreshes carry the full state; the agent's
+    // post-turn "snapshot" notification only carries {turn}, so never render it as state.
+    if (Array.isArray(data.items)) {
+      clearLive();
+      renderState(data);
+    }
   } else if (type === 'state') {
     renderState(data);
   } else if (type === 'text') {
-    showLive();
-    $('live').textContent += data.delta || '';
+    showLive('正在输出…');
+    appendLive(data.delta || '');
     scrollBottom();
   } else if (type === 'retry') {
     // Discard the half-written text from the failed attempt so the retry is not duplicated.
-    clearLive();
+    resetLive('重试中…');
     addNotice(`重试中：${data.reason || '流式请求中断'}`);
   } else if (type === 'tool_start') {
-    showLive();
-    $('live').textContent += `\n$ ${data.command}\n`;
+    showLive('正在执行命令');
+    appendLive(`${liveEl.textContent && !liveEl.textContent.endsWith('\n') ? '\n' : ''}$ ${data.command}\n`);
     scrollBottom();
   } else if (type === 'turn') {
-    clearLive();
+    // Only reset the live output when another step follows; for the final answer keep the
+    // streamed text on screen until the finalized messages are rendered.
+    if (data.continues === false) showLive('正在输出…');
+    else resetLive('正在思考…');
     api(`/api/state?session=${encodeURIComponent(sessionId)}`).then(renderState).catch(console.error);
   } else if (type === 'finished') {
-    clearLive();
     if (data.status !== 'done') addNotice(`结束：${data.status} ${data.reply || ''}`);
     setRunning(false);
+    let nextTask = null;
     if (data.status === 'done' && queued.length) {
-      const next = queued.shift();
-      submitTask(next);
+      nextTask = queued.shift();
     } else if (data.status !== 'done' && queued.length) {
       $('prompt').value = [queued.join('\n'), $('prompt').value].filter(Boolean).join('\n');
       queued = [];
     }
+    // Keep the live card visible until the final messages are rendered, so the output
+    // does not disappear for a frame between the finished event and the state refresh.
     api(`/api/state?session=${encodeURIComponent(sessionId)}`).then((state) => {
+      clearLive();
       renderState(state);
       if (ui.wb) ui.wb.refreshSidebar();
       if (ui.panels) ui.panels.draw();
       if (ui.suggestions) ui.suggestions.refresh(sessionId, state.meta?.turn || 0);
-    }).catch(console.error);
+      if (nextTask) submitTask(nextTask);
+    }).catch((err) => {
+      clearLive();
+      console.error(err);
+    });
   } else if (type === 'questions') {
     if (ui.wb) ui.wb.showQuestions();
   } else if (type === 'model_switch') {
@@ -306,7 +404,9 @@ async function openModelPicker() {
       const btn = el('button', 'model-option' + (active ? ' active' : ''));
       btn.type = 'button';
       btn.appendChild(el('span', '', name));
-      btn.appendChild(el('span', 'model-check', active ? '✓ 当前' : ''));
+      const mark = el('span', 'model-check');
+      if (active) mark.append(window.MyHandIcons.ui('check', 'ui-i-sm'), document.createTextNode('当前'));
+      btn.appendChild(mark);
       btn.onclick = async () => {
         wb.closeOverlay();
         if (!active) await switchModel(name);
@@ -412,13 +512,15 @@ async function submitTask(override) {
     return;
   }
   $('prompt').value = '';
-  clearLive();
-  removeEmptyState();
+  const pending = appendPendingUser(text);
+  resetLive('正在思考…');
   setRunning(true);
   try {
     await api('/api/send', 'POST', { session: sessionId, text });
   } catch (err) {
     setRunning(false);
+    clearLive();
+    pending.remove();
     addNotice(`发送失败：${err.message}`);
   }
 }
@@ -511,25 +613,102 @@ $('steer-send').onclick = async () => {
   }
 };
 
-$('rewind').onclick = async () => {
-  const turn = Number($('turn').value);
-  if (!turn) return;
-  const both = $('restore-files').checked;
+let rewindMenuOff = null;
+
+function closeRewindMenu() {
+  document.querySelectorAll('.rewind-menu').forEach((m) => m.remove());
+  if (rewindMenuOff) {
+    document.removeEventListener('mousedown', rewindMenuOff, true);
+    rewindMenuOff = null;
+  }
+}
+
+async function showRewindMenu(anchor, item, turn) {
+  closeRewindMenu();
+  if (running) return;
+  const menu = el('div', 'ctx-menu rewind-menu');
+  menu.appendChild(el('div', 'rewind-menu-head', `回退到这条消息之前（第 ${turn} 轮）？`));
+  const conv = el('button', '');
+  conv.type = 'button';
+  conv.appendChild(window.MyHandIcons.ui('rewind', 'ui-i-sm'));
+  conv.appendChild(el('span', '', '仅回退对话（文件改动保留）'));
+  conv.onclick = () => { closeRewindMenu(); performRewind(item, turn, false); };
+  const both = el('button', '');
+  both.type = 'button';
+  both.appendChild(window.MyHandIcons.ui('refresh', 'ui-i-sm'));
+  both.appendChild(el('span', '', '对话与修改文件一起回退'));
+  both.onclick = () => { closeRewindMenu(); performRewind(item, turn, true); };
+  menu.appendChild(conv);
+  menu.appendChild(both);
+  const note = el('div', 'rewind-menu-note', '原提示词将填回输入框，可修改后重发');
+  menu.appendChild(note);
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  let top = r.bottom + 6;
+  if (r.bottom + mh + 10 > window.innerHeight) top = r.top - mh - 6;
+  menu.style.left = `${Math.max(10, Math.min(r.left, window.innerWidth - mw - 10))}px`;
+  menu.style.top = `${Math.max(10, Math.min(top, window.innerHeight - mh - 10))}px`;
+  rewindMenuOff = (e) => {
+    if (!menu.contains(e.target)) closeRewindMenu();
+  };
+  setTimeout(() => document.addEventListener('mousedown', rewindMenuOff, true), 0);
+  // Tell the person what the "both" option would restore before they pick it.
   try {
-    const res = await api('/api/rewind', 'POST', { session: sessionId, turn, what: both ? 'both' : 'conversation' });
-    if (both && res.restore) {
-      addNotice(
-        `已回退对话与文件到第 ${turn} 轮，移除 ${res.removed} 项；` +
-        `恢复 ${res.restore.restored} 个文件、删除 ${res.restore.removed} 个新文件`
-      );
+    const preview = await api(
+      `/api/sessions/${encodeURIComponent(sessionId)}/rewind-preview?n=${turn - 1}`
+    );
+    if (!menu.isConnected) return;
+    if (preview && preview.entries > 0) {
+      note.textContent = `将同时从文件快照恢复 ${preview.entries} 处改动；原提示词将填回输入框`;
     } else {
-      addNotice(`已仅对话回退到第 ${turn} 轮，移除 ${res.removed} 项（文件未恢复）`);
+      both.disabled = true;
+      both.title = '所选回退点之后没有文件改动记录';
+      note.textContent = '该回退点之后没有文件改动记录；原提示词将填回输入框';
     }
+  } catch (_err) {
+    if (!menu.isConnected) return;
+    both.disabled = true;
+    both.title = '文件快照不可用';
+  }
+}
+
+async function performRewind(item, turn, both) {
+  try {
+    const res = await api('/api/rewind', 'POST', { session: sessionId, turn, what: both ? 'both' : 'conversation', before: true });
     renderState(await api(`/api/state?session=${encodeURIComponent(sessionId)}`));
+    const scope = `从这条消息起移除了 ${res.removed} 条对话记录`;
+    addNotice(both
+      ? `已回退：${scope}；文件已恢复到${turn - 1 > 0 ? `第 ${turn - 1} 轮` : '任务开始前'}的快照`
+      : `已回退：${scope}；文件改动保持不变`);
+    $('prompt').value = window.myhandDisplayContent(item.content);
+    $('prompt').focus();
   } catch (err) {
     addNotice(`回退失败：${err.message}`);
   }
-};
+}
+
+// Codex double-Escape: with an empty composer, press Esc twice to rewind to a previous prompt.
+let lastEscapeAt = 0;
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') {
+    lastEscapeAt = 0;
+    return;
+  }
+  if (running || (ui.wb && (ui.wb.overlay || (ui.wb.pop && !ui.wb.pop.hidden)))) return;
+  const now = Date.now();
+  if ($('prompt').value.trim()) {
+    lastEscapeAt = now;
+    return;
+  }
+  if (now - lastEscapeAt < 700 && ui.lastUserMsg) {
+    lastEscapeAt = 0;
+    showRewindMenu($('prompt'), ui.lastUserMsg.item, ui.lastUserMsg.turn);
+  } else {
+    lastEscapeAt = now;
+  }
+});
 
 $('new-session').onclick = async () => {
   try {
@@ -551,22 +730,24 @@ $('new-session').onclick = async () => {
 
 $('session').onchange = (e) => refreshSessions(e.target.value, true).catch((err) => addNotice(`打开失败：${err.message}`));
 
-function applyTheme(theme) {
+function applyTheme(theme, persist = true) {
   document.documentElement.dataset.theme = theme;
-  $('theme-toggle').textContent = theme === 'dark' ? '☀' : '☾';
-  try { localStorage.setItem('myhand-theme', theme); } catch (_err) { /* ignore */ }
+  $('theme-toggle').replaceChildren(window.MyHandIcons.ui(theme === 'dark' ? 'sun' : 'moon'));
+  if (persist) try { localStorage.setItem('myhand-theme', theme); } catch (_err) { /* ignore */ }
 }
 
 $('theme-toggle').onclick = () => {
-  const current = document.documentElement.dataset.theme || 'dark';
+  const current = document.documentElement.dataset.theme || 'light';
   applyTheme(current === 'dark' ? 'light' : 'dark');
 };
 
-try {
-  applyTheme(localStorage.getItem('myhand-theme') || 'dark');
-} catch (_err) {
-  applyTheme('dark');
-}
+(() => {
+  let saved = null;
+  try { saved = localStorage.getItem('myhand-theme'); } catch (_err) { saved = null; }
+  if (saved === 'dark' || saved === 'light') { applyTheme(saved, false); return; }
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(prefersDark ? 'dark' : 'light', false);
+})();
 
 function initWorkbench() {
   window.MyHandComposer = {

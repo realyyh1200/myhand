@@ -34,8 +34,10 @@
         this.segment.appendChild(btn);
       }
       head.appendChild(this.segment);
-      const close = el('button', 'panel-close', '×'); close.type = 'button';
-      close.title = '关闭侧栏'; close.onclick = () => this.hide();
+      const close = el('button', 'panel-close'); close.type = 'button';
+      close.title = '关闭侧栏'; close.setAttribute('aria-label', '关闭侧栏');
+      close.appendChild(window.MyHandIcons.ui('close'));
+      close.onclick = () => this.hide();
       head.appendChild(close);
       this.root.appendChild(head);
       this.body = el('div', 'panel-body');
@@ -115,7 +117,9 @@
       const data = await this.api(`/api/workbench/files?${q}`);
       const bar = el('div', 'panel-tools');
       const crumb = el('div', 'breadcrumb');
-      const rootBtn = el('button', 'crumb', '⌂'); rootBtn.type = 'button';
+      const rootBtn = el('button', 'crumb'); rootBtn.type = 'button';
+      rootBtn.title = '根目录'; rootBtn.setAttribute('aria-label', '根目录');
+      rootBtn.appendChild(window.MyHandIcons.ui('home', 'ui-i-sm'));
       rootBtn.onclick = () => { this.path = ''; this.draw(); };
       crumb.appendChild(rootBtn);
       const parts = this.path.split('/').filter(Boolean);
@@ -150,7 +154,9 @@
         };
         row.appendChild(btn);
         if (item.size) row.appendChild(el('span', 'file-size', String(item.size)));
-        const more = el('button', 'file-more', '⋯'); more.type = 'button';
+        const more = el('button', 'file-more'); more.type = 'button';
+        more.title = '文件操作'; more.setAttribute('aria-label', '文件操作');
+        more.appendChild(window.MyHandIcons.ui('more'));
         more.onclick = (e) => {
           e.stopPropagation();
           this.contextMenu(e, item.path, Boolean(item.dir));
@@ -209,17 +215,22 @@
     }
     async drawPreview() {
       const bar = el('div', 'panel-tools');
-      const reload = el('button', 'btn btn-subtle', '↻'); reload.type = 'button';
-      reload.title = '刷新'; reload.onclick = () => this.drawPreview();
-      const folder = el('button', 'btn btn-subtle', '⌂'); folder.type = 'button';
-      folder.title = '返回文件列表'; folder.onclick = () => this.open('files');
+      const reload = el('button', 'btn btn-subtle'); reload.type = 'button';
+      reload.title = '刷新'; reload.setAttribute('aria-label', '刷新');
+      reload.appendChild(window.MyHandIcons.ui('refresh', 'ui-i-sm'));
+      reload.onclick = () => this.drawPreview();
+      const folder = el('button', 'btn btn-subtle'); folder.type = 'button';
+      folder.title = '返回文件列表'; folder.setAttribute('aria-label', '返回文件列表');
+      folder.appendChild(window.MyHandIcons.ui('home', 'ui-i-sm'));
+      folder.onclick = () => this.open('files');
       bar.append(folder, reload);
       const tabs = el('div', 'preview-tabs');
       for (const tab of this.previewTabs) {
         const btn = el('button', 'p-tab' + (tab.path === this.activePreview ? ' active' : ''), tab.path.split('/').pop());
         btn.type = 'button'; btn.title = tab.path;
         btn.onclick = () => { this.activePreview = tab.path; this.drawPreview(); };
-        const x = el('span', 'term-x', '×');
+        const x = el('span', 'term-x'); x.title = '关闭标签'; x.setAttribute('role', 'button');
+        x.appendChild(window.MyHandIcons.ui('close', 'ui-i-xs'));
         x.onclick = (e) => {
           e.stopPropagation();
           this.previewTabs = this.previewTabs.filter((t) => t.path !== tab.path);

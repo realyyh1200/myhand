@@ -314,11 +314,11 @@ class Agent:
         else:
             if self.context_prefix:
                 task = self.context_prefix + task
-            self.items = [{"role": "user", "content": task}]
+            self.items = [{"role": "user", "content": task, "origin": "user"}]
             self.save_transcript()
             self.save_meta()
         if resumed and task:
-            self.items.append({"role": "user", "content": task})
+            self.items.append({"role": "user", "content": task, "origin": "user"})
             self.save_transcript()
         self._started = True
 
@@ -1015,7 +1015,7 @@ class Agent:
             self.load_transcript_if_edited()
             if self.drain_messages:
                 for text in self.drain_messages() or []:
-                    self.items.append({"role": "user", "content": text})
+                    self.items.append({"role": "user", "content": text, "origin": "user"})
             self.save_transcript()
             self.meta["turn"] += 1
             self.compact_context()
@@ -1210,7 +1210,11 @@ class Agent:
             line = self.status_line()
             self.items.append({"role": "harness", "content": line})
             if self.observer:
-                self.observer("turn", {"turn": self.meta["turn"], "status_line": line})
+                self.observer("turn", {
+                    "turn": self.meta["turn"],
+                    "status_line": line,
+                    "continues": bool(calls),
+                })
             self.save_transcript()
             self.save_meta()
             if self.snapshots:
@@ -1242,7 +1246,7 @@ class Agent:
                 self.start(task or "")
             elif task:
                 self.load_transcript_if_edited()
-                self.items.append({"role": "user", "content": task})
+                self.items.append({"role": "user", "content": task, "origin": "user"})
                 self.save_transcript()
             reminder = Reminder() if self.progress_updates else None
             status, reply = self.run_turn(reminder)

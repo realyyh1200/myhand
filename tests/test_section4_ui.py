@@ -358,6 +358,9 @@ def test_web_hides_injected_context_block():
     state = (web / "state.js").read_text(encoding="utf-8")
     assert "window.myhandDisplayContent" in state
     assert "window.myhandDisplayContent(item.content)" in app
+    assert "window.myhandContentImages(item.content)" in app
+    assert "isHumanInput" in app and "msg injected" in app
+    assert "origin === 'user'" in timeline
     assert "window.myhandDisplayContent(item.content)" in timeline
 
 
@@ -391,7 +394,7 @@ def test_web_model_picker_follows_codex_claude_code_pattern():
     assert "async function openModelPicker()" in app
     assert "async function switchModel(" in app
     assert "text === '/model'" in app
-    assert "✓ 当前" in app
+    assert "MyHandIcons.ui('check'" in app
     assert ".model-picker" in css
     node = __import__("shutil").which("node")
     if node:
@@ -406,6 +409,10 @@ def test_web_model_picker_follows_codex_claude_code_pattern():
             "const raw='<context>\\n<environment>\\ncwd: C:\\\\Users\\\\yyh\\n</environment>\\n</context>\\n\\n当前在哪个目录下';"
             "if(ctx.window.myhandDisplayContent(raw)!=='当前在哪个目录下') process.exit(1);"
             "if(ctx.window.myhandDisplayContent('普通消息')!=='普通消息') process.exit(1);"
+            "const parts=[{type:'text',text:'预览：'},{type:'image_url',image_url:{url:'data:image/png;base64,AAAA'}}];"
+            "if(ctx.window.myhandDisplayContent(parts)!=='预览：') process.exit(1);"
+            "const imgs=ctx.window.myhandContentImages(parts);"
+            "if(imgs.length!==1||imgs[0].mime!=='image/png'||imgs[0].url.indexOf('data:image/png;base64,')!==0) process.exit(1);"
         )
         result = subprocess.run([node, "-e", script, str(web / "state.js")], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
