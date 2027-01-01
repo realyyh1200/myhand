@@ -35,7 +35,7 @@ def test_invalid_transcript_edit_rolls_back_to_last_good(tmp_path):
         assert [item["role"] for item in items[:2]] == ["user", "harness"]
         assert items[-2]["content"] == "done"
         saved = json.loads(agent.last_good_path.read_text(encoding="utf-8"))
-        assert saved[0] == {"role": "user", "content": "say hi"}
+        assert saved[0] == {"role": "user", "content": "say hi", "origin": "user"}
         assert saved[1]["role"] == "harness"
     finally:
         server.close()
@@ -61,7 +61,7 @@ def test_api_rejection_of_edited_history_rolls_back(tmp_path):
         assert all("BAD EDIT" not in str(msg.get("content")) for msg in server.requests[2]["messages"])
         assert all("continue" not in str(msg.get("content")) for msg in server.requests[2]["messages"])
         restored = json.loads(agent.transcript_path.read_text(encoding="utf-8"))
-        assert restored[0] == {"role": "user", "content": "first"}
+        assert restored[0] == {"role": "user", "content": "first", "origin": "user"}
     finally:
         server.close()
 
