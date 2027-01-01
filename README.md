@@ -380,6 +380,14 @@ uv build --wheel
 
 测试使用本地假模型服务，全程离线，不读取真实聊天记录、密钥，也不调用外部 API；测试时会自动隔离用户数据目录。
 
+推送前请先启用本地 CI 门禁（每个 clone 执行一次），之后每次 `git push` 都会先跑完与 GitHub Actions 相同的静态检查、wheel 构建与全量离线测试，全部通过才允许推送：
+
+```bash
+git config core.hooksPath .githooks
+```
+
+GitHub Actions 在每次 push / PR 上运行同样的检查；`main` 分支已开启必需状态检查，CI 未通过不能合并。
+
 ---
 
 ## 目录结构

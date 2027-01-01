@@ -458,7 +458,7 @@ def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, A
 class Provider:
     """Minimal interface: send the current transcript and return one assistant item."""
 
-    image_part = "一个图片部件"
+    image_part = "an image part"
     supports_request_trace = True
 
     def send(
@@ -864,7 +864,7 @@ class _BaseProvider(Provider):
 class ChatCompletionsProvider(_BaseProvider):
     """OpenAI-compatible /chat/completions, streaming SSE and retrying transient failures."""
 
-    image_part = "一个 image_url 部件"
+    image_part = "an image_url part"
 
     def _url(self) -> str:
         return f"{self.base_url}/chat/completions"
@@ -1031,7 +1031,7 @@ class ChatCompletionsProvider(_BaseProvider):
 class AnthropicProvider(_BaseProvider):
     """Anthropic Messages API: content_block_* events normalised to the same assistant item."""
 
-    image_part = "一个 image 内容块"
+    image_part = "an image block"
 
     def __init__(
         self,

@@ -24,7 +24,7 @@ jobs:
         run: uv build --wheel
 
   tests:
-    name: Offline tests (shard ${{ matrix.shard }}/3)
+    name: Offline tests (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

@@ -28,12 +28,12 @@ def anthropic_text_events(text: str) -> Any:
 def test_prompt_aligned_with_freehand_and_has_both_placeholders():
     text = PROMPT_PATH.read_text(encoding="utf-8")
     assert "{transcript_path}" in text and "{image_part}" in text
-    assert "工具：`bash`" in text
-    assert "其余什么都不替你决定" in text
-    assert "好的上下文管理" in text
-    assert "要查看图片" in text
-    assert "任务完成时不要调用工具" in text
-    assert 200 <= len(text) <= 600
+    assert "Tool: bash." in text
+    assert "Nothing else is decided for you." in text
+    assert "Good context management" in text
+    assert "To view an image" in text
+    assert "When the task is done, reply without calling a tool" in text
+    assert 800 <= len(text) <= 1600
 
 
 def test_system_prompt_replaces_placeholders_and_follows_provider(tmp_path):
@@ -44,10 +44,10 @@ def test_system_prompt_replaces_placeholders_and_follows_provider(tmp_path):
         prompt = agent.system_prompt()
         assert "{transcript_path}" not in prompt and "{image_part}" not in prompt
         assert str(agent.transcript_path) in prompt
-        assert "把一个 image_url 部件加进" in prompt
+        assert "add it as an image_url part" in prompt
 
         agent.switch_model("claude-x", provider="anthropic", base_url=anthropic.url)
-        assert "把一个 image 内容块加进" in agent.system_prompt()
+        assert "add it as an image block" in agent.system_prompt()
     finally:
         chat.close()
         anthropic.close()

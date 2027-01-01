@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Local CI gate: refuse to push unless the same checks as GitHub Actions pass.
+# Enable once per clone with: git config core.hooksPath .githooks
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+echo "[pre-push] pyflakes"
+uv run --no-sync pyflakes src tests .github/scripts
+
+echo "[pre-push] runtime flat import (stdlib only)"
+uv run --no-sync python -I -c "import sys; sys.path.insert(0, 'src/myhand/runtime'); import agent, providers"
+
+echo "[pre-push] wheel build"
+uv build --wheel
+
+echo "[pre-push] offline tests"
+uv run --no-sync pytest -q
+
+echo "[pre-push] CI passed; pushing"
