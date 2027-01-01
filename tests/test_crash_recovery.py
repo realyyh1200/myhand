@@ -44,7 +44,7 @@ def test_invalid_transcript_on_resume_restores_last_good(tmp_path):
         assert any(e == "crash_recovery" for e, _ in events)
         assert any("first" in str(m.get("content")) for m in server.requests[0]["messages"])
         restored = json.loads((session / "transcript.json").read_text(encoding="utf-8"))
-        assert restored[0] == {"role": "user", "content": "first"}
+        assert restored[0] == {"role": "user", "content": "first", "origin": "user"}
     finally:
         server.close()
 

@@ -153,7 +153,7 @@ def test_rolling_summary_replaces_old_history_and_keeps_recent_native_items(tmp_
         archive = Path(journal[1]["archive"])
         assert json.loads(archive.read_text(encoding="utf-8"))["items"] == [
             *history,
-            {"role": "user", "content": "continue"},
+            {"role": "user", "content": "continue", "origin": "user"},
         ]
     finally:
         server.close()
