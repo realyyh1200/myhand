@@ -10,6 +10,9 @@ const $ = (id) => document.getElementById(id);
 const livePanel = $('live-panel');
 const liveEl = $('live');
 const liveTitle = $('live-title');
+const liveThinkPanel = $('live-thinking');
+const liveThinkEl = $('live-thinking-body');
+let retryTimer = null;
 
 function withToken(path) {
   const sep = path.includes('?') ? '&' : '?';
@@ -122,6 +125,37 @@ function addNotice(text) {
   scrollBottom();
 }
 
+function addErrorBanner(status, reply) {
+  removeEmptyState();
+  const box = el('div', 'msg error-banner');
+  box.appendChild(el('div', 'error-title', `本轮执行中断（${status || 'error'}）`));
+  box.appendChild(el('div', 'error-detail', reply || '模型请求失败'));
+  const actions = el('div', 'error-actions');
+  const btn = el('button', 'btn btn-primary', '重试本轮');
+  btn.type = 'button';
+  btn.onclick = () => {
+    box.remove();
+    const text = ui.lastUserMsg && typeof ui.lastUserMsg.item.content === 'string'
+      ? ui.lastUserMsg.item.content : '';
+    if (text) submitTask(text);
+  };
+  actions.appendChild(btn);
+  box.appendChild(actions);
+  $('messages').appendChild(box);
+  scrollBottom();
+}
+
+function stopRetryTimer() {
+  if (retryTimer !== null) {
+    clearInterval(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function clearErrorBanners() {
+  for (const node of document.querySelectorAll('.msg.error-banner')) node.remove();
+}
+
 function setRunning(value) {
   running = value;
   const badge = $('status');
@@ -132,14 +166,18 @@ function setRunning(value) {
 }
 
 function clearLive() {
+  stopRetryTimer();
   if (!livePanel) return;
   liveEl.textContent = '';
+  if (liveThinkPanel) { liveThinkPanel.hidden = true; liveThinkEl.textContent = ''; }
   livePanel.classList.remove('active');
 }
 
 function resetLive(title) {
+  stopRetryTimer();
   if (!livePanel) return;
   liveEl.textContent = '';
+  if (liveThinkPanel) { liveThinkPanel.hidden = true; liveThinkEl.textContent = ''; }
   liveTitle.textContent = title || '正在输出…';
   livePanel.classList.add('active');
 }
@@ -154,6 +192,16 @@ function appendLive(text) {
   if (!livePanel) return;
   liveEl.textContent += text;
   liveEl.scrollTop = liveEl.scrollHeight;
+}
+
+function appendLiveThinking(delta) {
+  if (!livePanel || !liveThinkPanel || !delta) return;
+  showLive('正在思考…');
+  liveThinkPanel.hidden = false;
+  liveThinkPanel.open = true;
+  const next = liveThinkEl.textContent + delta;
+  liveThinkEl.textContent = next.length > 40000 ? next.slice(-40000) : next;
+  liveThinkEl.scrollTop = liveThinkEl.scrollHeight;
 }
 
 function toolCallInfo(call) {
@@ -355,26 +403,48 @@ function handleEvent(event) {
     }
   } else if (type === 'state') {
     renderState(data);
+  } else if (type === 'thinking') {
+    stopRetryTimer();
+    appendLiveThinking(data.delta || '');
+    scrollBottom();
   } else if (type === 'text') {
+    stopRetryTimer();
     showLive('正在输出…');
     appendLive(data.delta || '');
     scrollBottom();
   } else if (type === 'retry') {
     // Discard the half-written text from the failed attempt so the retry is not duplicated.
     resetLive('重试中…');
-    addNotice(`重试中：${data.reason || '流式请求中断'}`);
+    const attempt = Number(data.attempt) || 0;
+    const max = Number(data.max) || 0;
+    const wait = Math.max(0, Number(data.wait_s) || 0);
+    const progress = max ? `第 ${attempt}/${max} 次尝试` : (attempt ? `第 ${attempt} 次尝试` : '重试中');
+    const reason = String(data.reason || '流式请求中断').slice(0, 300);
+    liveTitle.textContent = `${progress} · 等待重试 ${Math.ceil(wait)}s`;
+    appendLive(`上游模型请求中断：${reason}\n`);
+    const started = Date.now();
+    retryTimer = setInterval(() => {
+      const spent = Math.floor((Date.now() - started) / 1000);
+      const left = Math.max(0, Math.ceil(wait - (Date.now() - started) / 1000));
+      liveTitle.textContent = left > 0
+        ? `${progress} · 等待重试 ${left}s（已用时 ${spent}s）`
+        : `${progress} · 正在重新连接模型…`;
+    }, 1000);
   } else if (type === 'tool_start') {
+    stopRetryTimer();
     showLive('正在执行命令');
     appendLive(`${liveEl.textContent && !liveEl.textContent.endsWith('\n') ? '\n' : ''}$ ${data.command}\n`);
     scrollBottom();
   } else if (type === 'turn') {
+    stopRetryTimer();
     // Only reset the live output when another step follows; for the final answer keep the
     // streamed text on screen until the finalized messages are rendered.
     if (data.continues === false) showLive('正在输出…');
     else resetLive('正在思考…');
     api(`/api/state?session=${encodeURIComponent(sessionId)}`).then(renderState).catch(console.error);
   } else if (type === 'finished') {
-    if (data.status !== 'done') addNotice(`结束：${data.status} ${data.reply || ''}`);
+    stopRetryTimer();
+    if (data.status !== 'done') addErrorBanner(data.status, data.reply);
     setRunning(false);
     let nextTask = null;
     if (data.status === 'done' && queued.length) {
@@ -550,6 +620,7 @@ async function submitTask(override) {
     return;
   }
   $('prompt').value = '';
+  clearErrorBanners();
   const pending = appendPendingUser(text);
   resetLive('正在思考…');
   setRunning(true);

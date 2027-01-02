@@ -748,13 +748,22 @@ class _BaseProvider(Provider):
         reason: str,
         listener: Callable[[str, str], None] | None,
         cancel_check: Callable[[], bool] | None,
+        *,
+        attempt: int | None = None,
+        max_attempts: int | None = None,
     ) -> float:
         if self.retry_budget_s is not None and waited + delay > self.retry_budget_s:
             raise ModelError(f"retry budget exhausted after {waited:.1f}s: {reason}") from None
-        self._wait_backoff(delay, cancel_check)
+        # Notify before backoff so the UI can show retry progress while waiting.
         # Anything already emitted by this attempt is now invalid; let the UI reset it.
         if listener:
-            listener("retry", reason)
+            listener("retry", json.dumps({
+                "reason": reason,
+                "attempt": attempt,
+                "max": max_attempts,
+                "wait_s": round(delay, 1),
+            }, ensure_ascii=False))
+        self._wait_backoff(delay, cancel_check)
         return waited + delay
 
     def send(
@@ -849,14 +858,20 @@ class _BaseProvider(Provider):
                     (min(60.0, 5.0 * 2 ** min(connection_attempt, 4)) if unbounded
                      else self._retry_delay(request_attempt))
                 )
-                waited = self._wait_retry(delay, waited, str(error), listener, cancel_check)
+                waited = self._wait_retry(
+                    delay, waited, str(error), listener, cancel_check,
+                    attempt=request_attempt + 1,
+                    max_attempts=None if unbounded else self.request_max_retries + 1,
+                )
                 request_attempt += 1
                 connection_attempt += 1
 
             if stream_attempt >= self.stream_max_retries:
                 raise error from None
             waited = self._wait_retry(
-                self._retry_delay(stream_attempt), waited, str(error), listener, cancel_check
+                self._retry_delay(stream_attempt), waited, str(error), listener, cancel_check,
+                attempt=stream_attempt + 1,
+                max_attempts=self.stream_max_retries + 1,
             )
             stream_attempt += 1
 
@@ -945,6 +960,8 @@ class ChatCompletionsProvider(_BaseProvider):
         reasoning = message.get("reasoning_content") or message.get("reasoning")
         if listener and isinstance(content, str) and content:
             listener("text", content)
+        if listener and isinstance(reasoning, str) and reasoning:
+            listener("thinking", reasoning)
         tool_calls = [self._parse_tool_call(item) for item in message.get("tool_calls") or []]
         assistant: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": tool_calls}
         if isinstance(reasoning, str) and reasoning:
@@ -993,6 +1010,8 @@ class ChatCompletionsProvider(_BaseProvider):
                 reason = delta.get("reasoning_content") or delta.get("reasoning")
                 if isinstance(reason, str) and reason:
                     reasoning_parts.append(reason)
+                    if listener:
+                        listener("thinking", reason)
                 for raw_call in delta.get("tool_calls") or []:
                     index = int(raw_call.get("index") or 0)
                     acc = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
@@ -1151,7 +1170,10 @@ class AnthropicProvider(_BaseProvider):
                 if listener and piece:
                     listener("text", piece)
             elif block.get("type") == "thinking":
-                thinking_parts.append(block.get("thinking") or "")
+                piece = block.get("thinking") or ""
+                thinking_parts.append(piece)
+                if listener and piece:
+                    listener("thinking", piece)
             elif block.get("type") == "tool_use":
                 arguments = block.get("input") or {}
                 if not isinstance(arguments, dict):
@@ -1230,6 +1252,8 @@ class AnthropicProvider(_BaseProvider):
                     piece = delta.get("thinking") or ""
                     block["text"] = str(block.get("text") or "") + piece
                     thinking_parts.append(piece)
+                    if listener and piece:
+                        listener("thinking", piece)
                 elif delta.get("type") == "signature_delta":
                     block["signature"] = str(block.get("signature") or "") + (delta.get("signature") or "")
                 elif delta.get("type") == "input_json_delta":

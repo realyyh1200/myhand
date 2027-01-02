@@ -38,6 +38,10 @@
     <main id="messages" class="messages" aria-live="polite">
       <section id="live-panel" class="live-panel" aria-live="polite">
         <div class="live-head"><span class="pulse"></span><span id="live-title">正在输出…</span></div>
+        <details id="live-thinking" class="live-thinking" open hidden>
+          <summary>思考过程</summary>
+          <div id="live-thinking-body" class="thinking-body md"></div>
+        </details>
         <pre id="live" class="live"></pre>
       </section>
     </main>

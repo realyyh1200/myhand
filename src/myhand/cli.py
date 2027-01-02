@@ -50,6 +50,9 @@ class _Terminal:
         self.last_status = ""
 
     def __call__(self, event: str, data: dict[str, Any]) -> None:
+        if event == "thinking":
+            # Streaming reasoning is a web UI concern; keep the CLI JSON protocol unchanged.
+            return
         if self.json_out is not None:
             if event == "text":
                 self.emit("text", delta=data["delta"])

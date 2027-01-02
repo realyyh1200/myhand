@@ -86,6 +86,42 @@ def test_partial_stream_retry_notifies_observer_to_reset_display(tmp_path):
         server.close()
 
 
+def test_retry_event_reports_attempt_progress(tmp_path):
+    events: list[tuple[str, dict[str, Any]]] = []
+    partial = sse_chunks({"choices": [{"delta": {"content": "HALF"}}]}, done=False)
+    server = FakeModelServer([partial, sse_text_chunks("ok")])
+    try:
+        agent = make_agent(server, tmp_path, max_retries=1)
+        agent.observer = lambda event, data: events.append((event, data))
+        assert agent.run("ping")[0] == "done"
+        retry = next(data for event, data in events if event == "retry")
+        assert "stream ended" in retry["reason"]
+        assert retry["attempt"] == 1
+        assert retry["max"] == 2
+        assert retry["wait_s"] >= 0
+    finally:
+        server.close()
+
+
+def test_streaming_thinking_is_forwarded_to_observer(tmp_path):
+    events: list[tuple[str, dict[str, Any]]] = []
+    chunks = sse_chunks(
+        {"choices": [{"delta": {"reasoning_content": "think "}}]},
+        {"choices": [{"delta": {"reasoning_content": "deeper", "content": "answer"}}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+    )
+    server = FakeModelServer([chunks])
+    try:
+        agent = make_agent(server, tmp_path)
+        agent.observer = lambda event, data: events.append((event, data))
+        assert agent.run("ping") == ("done", "answer")
+        assert "".join(d["delta"] for e, d in events if e == "thinking") == "think deeper"
+        assert "".join(d["delta"] for e, d in events if e == "text") == "answer"
+        assert agent.items[-2]["thinking"] == "think deeper"
+    finally:
+        server.close()
+
+
 def test_auth_error_is_not_retried(tmp_path):
     server = FakeModelServer([text_response("never used")])
     server.status_for_request = lambda n, payload: 401

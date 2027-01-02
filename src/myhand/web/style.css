@@ -587,6 +587,22 @@ select:focus { background: var(--surface-2); }
   letter-spacing: .04em;
 }
 .msg .tool-pair pre { margin-top: 4px; }
+.msg.error-banner {
+  margin: var(--sp-3) auto;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--danger, #d9534f);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger, #d9534f) 10%, var(--surface-2));
+}
+.msg.error-banner .error-title { font-weight: 600; color: var(--danger, #d9534f); }
+.msg.error-banner .error-detail {
+  margin-top: 6px;
+  font: var(--font-xs)/1.6 var(--mono);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.msg.error-banner .error-actions { margin-top: var(--sp-2); }
 
 .msg.tool, .msg.harness, .msg.notice {
   padding: var(--sp-2) var(--sp-3);
@@ -675,6 +691,17 @@ select:focus { background: var(--surface-2); }
   background: var(--accent);
   animation: blink 1.1s ease-in-out infinite;
 }
+.live-thinking {
+  padding: 6px var(--sp-4);
+  border-bottom: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--codebg) 50%, transparent);
+}
+.live-thinking summary {
+  font-size: var(--font-2xs);
+  color: var(--faint);
+  cursor: pointer;
+}
+.live-thinking .thinking-body { max-height: 180px; }
 .live {
   margin: 0;
   padding: var(--sp-2) var(--sp-4) var(--sp-3);
