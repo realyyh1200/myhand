@@ -324,3 +324,31 @@ def test_web_trust_gate_and_project_instructions(web_server, tmp_path):
             if event is None or event["type"] == "finished":
                 break
     assert "WEB_PROJECT_RULE" in json.dumps(model.requests[0]["messages"])
+
+
+def test_web_state_exposes_thinking_and_tool_call_ids_for_pairing(web_server):
+    model, token, base = web_server
+    first = tool_call_response("echo paired")
+    first["choices"][0]["message"]["reasoning_content"] = "先检查环境"
+    model.responses = [first, text_response("done")]
+    sid = json.loads(request(base, token, "/api/sessions")[1])["sessions"][0]["id"]
+
+    with open_events(base, token, sid) as resp:
+        assert request(base, token, "/api/send", "POST", {"session": sid, "text": "task"})[0] == 202
+        while True:
+            event = read_event(resp)
+            if event is None or event["type"] == "finished":
+                break
+
+    state = json.loads(request(base, token, f"/api/state?session={sid}")[1])
+    assistant = next(i for i in state["items"] if i.get("tool_calls"))
+    tool = next(i for i in state["items"] if i.get("role") == "tool")
+    assert assistant["thinking"] == "先检查环境"
+    assert assistant["tool_calls"][0]["id"] == tool["tool_call_id"]
+    assert "paired" in tool["content"]
+
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    style_css = (WEB_DIR / "style.css").read_text(encoding="utf-8")
+    assert "toolResultsById" in app_js and "pairedResults" in app_js and "tool-pair" in app_js
+    assert "思考过程" in app_js and "item.thinking" in app_js
+    assert ".msg .thinking" in style_css and ".msg .tool-pair" in style_css
