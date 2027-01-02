@@ -157,7 +157,9 @@ function appendLive(text) {
 }
 
 function toolCallInfo(call) {
-  const fn = call.function || {};
+  // Canonical transcript items store {id, name, arguments: object}; OpenAI wire
+  // responses use {id, function: {name, arguments: JSON string}}. Support both.
+  const fn = call.function || call;
   let args = {};
   if (typeof fn.arguments === 'string') {
     try {
@@ -168,7 +170,7 @@ function toolCallInfo(call) {
   } else if (fn.arguments && typeof fn.arguments === 'object') {
     args = fn.arguments;
   }
-  return { name: fn.name || 'bash', command: args.command || '', args };
+  return { name: fn.name || call.name || 'bash', command: args.command || '', args };
 }
 
 function toolResultsById(items) {

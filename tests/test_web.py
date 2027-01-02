@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
 import threading
 import tomllib
 import urllib.error
@@ -344,6 +345,9 @@ def test_web_state_exposes_thinking_and_tool_call_ids_for_pairing(web_server):
     assistant = next(i for i in state["items"] if i.get("tool_calls"))
     tool = next(i for i in state["items"] if i.get("role") == "tool")
     assert assistant["thinking"] == "先检查环境"
+    # /api/state serves canonical transcript items: {id, name, arguments: dict}.
+    assert assistant["tool_calls"][0]["name"] == "bash"
+    assert assistant["tool_calls"][0]["arguments"] == {"command": "echo paired"}
     assert assistant["tool_calls"][0]["id"] == tool["tool_call_id"]
     assert "paired" in tool["content"]
 
@@ -352,3 +356,26 @@ def test_web_state_exposes_thinking_and_tool_call_ids_for_pairing(web_server):
     assert "toolResultsById" in app_js and "pairedResults" in app_js and "tool-pair" in app_js
     assert "思考过程" in app_js and "item.thinking" in app_js
     assert ".msg .thinking" in style_css and ".msg .tool-pair" in style_css
+
+
+def test_web_tool_call_info_accepts_canonical_and_wire_shapes():
+    node = __import__("shutil").which("node")
+    if not node:
+        pytest.skip("node is not available")
+    source = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    start = source.index("function toolCallInfo(")
+    end = source.index("\nfunction ", start + 1)
+    fn_src = source[start:end]
+    script = (
+        "const vm=require('vm');"
+        "const ctx={};"
+        "vm.runInNewContext(process.argv[1],ctx);"
+        "const a=ctx.toolCallInfo({id:'c1',name:'bash',arguments:{command:'echo hi'}});"
+        "if(a.name!=='bash'||a.command!=='echo hi') process.exit(1);"
+        "const b=ctx.toolCallInfo({id:'c2',function:{name:'bash',arguments:JSON.stringify({command:'pwd'})}});"
+        "if(b.name!=='bash'||b.command!=='pwd') process.exit(1);"
+        "const c=ctx.toolCallInfo({id:'c3',name:'bash',arguments:{}});"
+        "if(c.name!=='bash'||c.command!=='') process.exit(1);"
+    )
+    result = subprocess.run([node, "-e", script, fn_src], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
