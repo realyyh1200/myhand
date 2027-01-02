@@ -387,6 +387,78 @@ def test_web_streams_thinking_and_shows_retry_progress_ui(web_server):
     assert "live-thinking" in index_html and ".msg.error-banner" in css
 
 
+def test_web_error_banner_survives_state_render_and_thinking_stays_compact():
+    node = __import__("shutil").which("node")
+    if not node:
+        pytest.skip("node is not available")
+    script = r"""
+const fs = require('fs'), vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8').replace(/^initWorkbench\(\);?$/m, '').replace(/^refreshSessions\(\).*$/m, '');
+class E {
+  constructor(tag) {
+    this.tagName = tag; this._children = []; this.className = ''; this._text = '';
+    this.hidden = false; this.open = false; this.dataset = {}; this.style = {}; this.parent = null;
+    this.classList = { add(){}, remove(){}, toggle(){} };
+  }
+  get children() { return this._children; }
+  get textContent() { return this._text + this._children.map(c => c.textContent).join(''); }
+  set textContent(v) { this._text = String(v); this._children = []; }
+  appendChild(c) { c.parent = this; this._children.push(c); return c; }
+  replaceChildren(...cs) { this._children = []; for (const c of cs) this.appendChild(c); }
+  remove() { if (this.parent) { const i = this.parent._children.indexOf(this); if (i >= 0) this.parent._children.splice(i, 1); } }
+  querySelector(sel) { const cls = sel.replace('.', ''); return this._children.find(c => c.className.split(/\s+/).includes(cls) || c.tagName === sel) || null; }
+  querySelectorAll(sel) { const want = sel.split('.').filter(Boolean); const out = []; const walk = n => { for (const c of n._children) { const has = c.className.split(/\s+/); if (want.every(w => has.includes(w))) out.push(c); walk(c); } }; walk(this); return out; }
+  setAttribute() {} addEventListener() {}
+  set innerHTML(v) { this._text = String(v); } get innerHTML() { return this._text; }
+  get scrollHeight() { return 0; } set scrollHeight(v) {}
+  get scrollTop() { return 0; } set scrollTop(v) {}
+  get value() { return ''; } set value(v) {}
+}
+const nodes = {};
+const label = new E('span'); label.className = 'label';
+nodes.status = new E('span'); nodes.status.appendChild(label);
+const document = {
+  documentElement: { dataset: {} },
+  body: new E('body'),
+  createElement(tag) { return new E(tag); },
+  getElementById(id) { return nodes[id] || (nodes[id] = new E('div')); },
+  querySelectorAll(sel) { return document.getElementById('messages').querySelectorAll(sel); },
+  addEventListener() {},
+};
+const ctx = {
+  document, location: { search: '' }, console, setInterval, clearInterval,
+  URLSearchParams, Date, Math, Number, String, Array, Object, JSON,
+  MyHandMarkdown: { renderMarkdown: s => s },
+  MyHandIcons: { ui: () => new E('svg') },
+  myhandDisplayContent: s => s,
+  myhandContentImages: () => [],
+  withToken: p => p,
+  fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [], meta: {} }) }),
+};
+ctx.window = ctx;
+vm.runInNewContext(code, ctx);
+const items = [
+  { role: 'user', content: 'task', origin: 'user' },
+  { role: 'assistant', content: '', thinking: 'A'.repeat(3000) },
+];
+(async () => {
+  ctx.renderState({ items, meta: {}, running: false });
+  ctx.handleEvent({ type: 'finished', data: { status: 'error', reply: 'stream ended before completion' } });
+  await new Promise(r => setImmediate(r));
+  const messages = document.getElementById('messages');
+  if (!messages.querySelectorAll('.msg.error-banner').length) process.exit(1);
+  // A subsequent state refresh must not wipe the error banner.
+  ctx.renderState({ items, meta: {}, running: false });
+  if (!messages.querySelectorAll('.msg.error-banner').length) process.exit(2);
+  const think = messages.querySelectorAll('thinking').find(n => n.tagName === 'details');
+  if (!think || think.open) process.exit(3);
+  if (!think.querySelector('summary').textContent.includes('3000')) process.exit(4);
+})();
+"""
+    result = subprocess.run([node, "-e", script, str(WEB_DIR / "app.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_web_tool_call_info_accepts_canonical_and_wire_shapes():
     node = __import__("shutil").which("node")
     if not node:
