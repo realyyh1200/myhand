@@ -358,6 +358,35 @@ def test_web_state_exposes_thinking_and_tool_call_ids_for_pairing(web_server):
     assert ".msg .thinking" in style_css and ".msg .tool-pair" in style_css
 
 
+def test_web_streams_thinking_and_shows_retry_progress_ui(web_server):
+    model, token, base = web_server
+    model.responses = [
+        sse_chunks(
+            {"choices": [{"delta": {"reasoning_content": "先看 "}}]},
+            {"choices": [{"delta": {"reasoning_content": "代码", "content": "done"}}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+        )
+    ]
+    sid = json.loads(request(base, token, "/api/sessions")[1])["sessions"][0]["id"]
+    with open_events(base, token, sid) as resp:
+        assert request(base, token, "/api/send", "POST", {"session": sid, "text": "task"})[0] == 202
+        events = []
+        while True:
+            event = read_event(resp)
+            if event is None or event["type"] == "finished":
+                break
+            events.append(event)
+    assert "".join(e["data"].get("delta", "") for e in events if e["type"] == "thinking") == "先看 代码"
+    assert any(e["type"] == "text" for e in events)
+
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    index_html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    css = (WEB_DIR / "style.css").read_text(encoding="utf-8")
+    assert "type === 'thinking'" in app_js and "appendLiveThinking" in app_js
+    assert "addErrorBanner" in app_js and "stopRetryTimer" in app_js
+    assert "live-thinking" in index_html and ".msg.error-banner" in css
+
+
 def test_web_tool_call_info_accepts_canonical_and_wire_shapes():
     node = __import__("shutil").which("node")
     if not node:

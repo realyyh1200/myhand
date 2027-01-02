@@ -999,8 +999,16 @@ class Agent:
             return
         if kind == "text":
             self.observer("text", {"delta": data})
+        elif kind == "thinking":
+            self.observer("thinking", {"delta": data})
         elif kind == "retry":
-            self.observer("retry", {"reason": data})
+            try:
+                payload = json.loads(data)
+            except (TypeError, ValueError):
+                payload = {"reason": data}
+            if not isinstance(payload, dict):
+                payload = {"reason": str(data)}
+            self.observer("retry", payload)
 
     def run_turn(self, reminder: Reminder | None = None) -> tuple[str, str]:
         empty_replies = 0
