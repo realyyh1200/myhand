@@ -13,6 +13,7 @@ const liveTitle = $('live-title');
 const liveThinkPanel = $('live-thinking');
 const liveThinkEl = $('live-thinking-body');
 let retryTimer = null;
+let lastError = null;
 
 function withToken(path) {
   const sep = path.includes('?') ? '&' : '?';
@@ -134,6 +135,7 @@ function addErrorBanner(status, reply) {
   const btn = el('button', 'btn btn-primary', '重试本轮');
   btn.type = 'button';
   btn.onclick = () => {
+    lastError = null;
     box.remove();
     const text = ui.lastUserMsg && typeof ui.lastUserMsg.item.content === 'string'
       ? ui.lastUserMsg.item.content : '';
@@ -165,11 +167,19 @@ function setRunning(value) {
   $('interrupt').disabled = !value;
 }
 
+function clearLiveThinking() {
+  if (!liveThinkPanel) return;
+  liveThinkPanel.hidden = true;
+  liveThinkEl.textContent = '';
+  const summary = liveThinkPanel.querySelector('summary');
+  if (summary) summary.textContent = '思考过程';
+}
+
 function clearLive() {
   stopRetryTimer();
   if (!livePanel) return;
   liveEl.textContent = '';
-  if (liveThinkPanel) { liveThinkPanel.hidden = true; liveThinkEl.textContent = ''; }
+  clearLiveThinking();
   livePanel.classList.remove('active');
 }
 
@@ -177,7 +187,7 @@ function resetLive(title) {
   stopRetryTimer();
   if (!livePanel) return;
   liveEl.textContent = '';
-  if (liveThinkPanel) { liveThinkPanel.hidden = true; liveThinkEl.textContent = ''; }
+  clearLiveThinking();
   liveTitle.textContent = title || '正在输出…';
   livePanel.classList.add('active');
 }
@@ -200,7 +210,9 @@ function appendLiveThinking(delta) {
   liveThinkPanel.hidden = false;
   liveThinkPanel.open = true;
   const next = liveThinkEl.textContent + delta;
-  liveThinkEl.textContent = next.length > 40000 ? next.slice(-40000) : next;
+  liveThinkEl.textContent = next.length > 20000 ? next.slice(-20000) : next;
+  const summary = liveThinkPanel.querySelector('summary');
+  if (summary) summary.textContent = `思考过程 · ${liveThinkEl.textContent.length} 字`;
   liveThinkEl.scrollTop = liveThinkEl.scrollHeight;
 }
 
@@ -316,11 +328,11 @@ function renderState(state) {
       box.dataset.index = String(index);
       box.appendChild(el('div', 'role', role === 'user' ? '你' : '模型'));
       if (role === 'assistant' && item.thinking) {
+        const thought = String(item.thinking).trim();
         const think = el('details', 'thinking');
-        think.open = true;
-        think.appendChild(el('summary', '', '思考过程'));
+        think.appendChild(el('summary', '', `思考过程 · ${thought.length} 字`));
         const thinkBody = el('div', 'thinking-body md');
-        thinkBody.innerHTML = MyHandMarkdown.renderMarkdown(String(item.thinking).trim());
+        thinkBody.innerHTML = MyHandMarkdown.renderMarkdown(thought);
         think.appendChild(thinkBody);
         box.appendChild(think);
       }
@@ -386,6 +398,7 @@ function renderState(state) {
   renderMeter(meta);
   if (ui.timeline) ui.timeline.update(items, false);
   setRunning(Boolean(state.running));
+  if (lastError) addErrorBanner(lastError.status, lastError.reply);
   if (livePanel) container.appendChild(livePanel);
   if (items.length) scrollBottom(true);
   else container.scrollTop = 0;
@@ -444,7 +457,10 @@ function handleEvent(event) {
     api(`/api/state?session=${encodeURIComponent(sessionId)}`).then(renderState).catch(console.error);
   } else if (type === 'finished') {
     stopRetryTimer();
-    if (data.status !== 'done') addErrorBanner(data.status, data.reply);
+    lastError = data.status === 'error' ? { status: data.status, reply: data.reply } : null;
+    if (data.status && data.status !== 'done' && data.status !== 'error') {
+      addNotice(`结束：${data.status} ${data.reply || ''}`);
+    }
     setRunning(false);
     let nextTask = null;
     if (data.status === 'done' && queued.length) {
@@ -554,6 +570,7 @@ $('model-picker').onclick = () => openModelPicker();
 
 function connect(id) {
   if (source) source.close();
+  lastError = null;
   sessionId = id;
   if (ui.wb) ui.wb.sid = id;
   if (ui.panels) ui.panels.draw();
@@ -620,6 +637,7 @@ async function submitTask(override) {
     return;
   }
   $('prompt').value = '';
+  lastError = null;
   clearErrorBanners();
   const pending = appendPendingUser(text);
   resetLive('正在思考…');
