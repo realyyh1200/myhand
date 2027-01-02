@@ -550,6 +550,44 @@ select:focus { background: var(--surface-2); }
   overflow: auto;
 }
 
+.msg .thinking {
+  margin: var(--sp-2) 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 2px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--codebg) 60%, transparent);
+}
+.msg .thinking summary { color: var(--faint); }
+.msg .thinking-body {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--font-xs);
+  line-height: 1.6;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.msg .tool-pair {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--codebg) 45%, transparent);
+}
+.msg .tool-pair summary {
+  font-family: var(--mono);
+  color: var(--text);
+  word-break: break-all;
+}
+.msg .tool-pair-section { margin-top: var(--sp-2); }
+.msg .tool-pair-label {
+  font-size: 11px;
+  color: var(--faint);
+  letter-spacing: .04em;
+}
+.msg .tool-pair pre { margin-top: 4px; }
+
 .msg.tool, .msg.harness, .msg.notice {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);

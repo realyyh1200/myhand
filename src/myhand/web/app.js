@@ -156,22 +156,29 @@ function appendLive(text) {
   liveEl.scrollTop = liveEl.scrollHeight;
 }
 
-function toolCommands(items) {
-  const commands = {};
+function toolCallInfo(call) {
+  const fn = call.function || {};
+  let args = {};
+  if (typeof fn.arguments === 'string') {
+    try {
+      args = fn.arguments ? JSON.parse(fn.arguments) : {};
+    } catch (_err) {
+      args = {};
+    }
+  } else if (fn.arguments && typeof fn.arguments === 'object') {
+    args = fn.arguments;
+  }
+  return { name: fn.name || 'bash', command: args.command || '', args };
+}
+
+function toolResultsById(items) {
+  const results = {};
   for (const item of items) {
-    for (const call of item.tool_calls || []) {
-      if (!call.id) continue;
-      try {
-        const args = call.function && call.function.arguments
-          ? JSON.parse(call.function.arguments)
-          : {};
-        commands[call.id] = args.command || '';
-      } catch (_err) {
-        commands[call.id] = '';
-      }
+    if (item.role === 'tool' && item.tool_call_id) {
+      results[item.tool_call_id] = item.content == null ? '' : String(item.content);
     }
   }
-  return commands;
+  return results;
 }
 
 function renderMeter(meta) {
@@ -195,7 +202,8 @@ function renderState(state) {
   const items = state.items || [];
   if (!items.length) showEmptyState();
 
-  const commands = toolCommands(items);
+  const results = toolResultsById(items);
+  const pairedResults = new Set();
   const isHumanInput = (item) => item.role === 'user'
     && (item.origin === 'user' || (item.origin === undefined && typeof item.content === 'string'));
   // Codex-style rewind: map each genuine user message to the turn that processed it,
@@ -257,6 +265,15 @@ function renderState(state) {
       const box = el('div', `msg ${role}`);
       box.dataset.index = String(index);
       box.appendChild(el('div', 'role', role === 'user' ? '你' : '模型'));
+      if (role === 'assistant' && item.thinking) {
+        const think = el('details', 'thinking');
+        think.open = true;
+        think.appendChild(el('summary', '', '思考过程'));
+        const thinkBody = el('div', 'thinking-body md');
+        thinkBody.innerHTML = MyHandMarkdown.renderMarkdown(String(item.thinking).trim());
+        think.appendChild(thinkBody);
+        box.appendChild(think);
+      }
       const body = el('div', 'body md');
       body.innerHTML = MyHandMarkdown.renderMarkdown(content);
       box.appendChild(body);
@@ -277,17 +294,36 @@ function renderState(state) {
           ui.lastUserMsg = { item, turn };
         }
       }
-      if (item.tool_calls && item.tool_calls.length) {
-        const details = el('details');
-        details.appendChild(el('summary', '', `工具调用 (${item.tool_calls.length})`));
-        details.appendChild(el('pre', '', JSON.stringify(item.tool_calls, null, 2)));
-        box.appendChild(details);
+      for (const call of item.tool_calls || []) {
+        const id = call.id || '';
+        const info = toolCallInfo(call);
+        const output = results[id];
+        if (id) pairedResults.add(id);
+        const block = el('details', 'tool-pair');
+        block.open = true;
+        const label = info.command
+          ? `$ ${info.command.split('\n')[0].slice(0, 120)}`
+          : `工具调用 ${info.name}`;
+        block.appendChild(el('summary', '', label));
+        const cmdSection = el('div', 'tool-pair-section');
+        cmdSection.appendChild(el('div', 'tool-pair-label', '命令'));
+        cmdSection.appendChild(el('pre', '', info.command || JSON.stringify(info.args, null, 2)));
+        block.appendChild(cmdSection);
+        if (output !== undefined) {
+          const outSection = el('div', 'tool-pair-section');
+          outSection.appendChild(el('div', 'tool-pair-label', '输出'));
+          outSection.appendChild(el('pre', '', output));
+          block.appendChild(outSection);
+        } else {
+          block.appendChild(el('div', 'tool-pair-label', '等待输出…'));
+        }
+        box.appendChild(block);
       }
       container.appendChild(box);
     } else if (role === 'tool') {
+      if (pairedResults.has(item.tool_call_id)) return;
       const details = el('details', 'msg tool');
-      const cmd = commands[item.tool_call_id];
-      details.appendChild(el('summary', '', cmd ? `$ ${cmd}` : '工具输出'));
+      details.appendChild(el('summary', '', '工具输出'));
       details.appendChild(el('pre', '', content));
       container.appendChild(details);
     } else if (role === 'harness') {
