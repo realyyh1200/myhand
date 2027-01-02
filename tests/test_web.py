@@ -401,9 +401,11 @@ class E {
     this.classList = { add(){}, remove(){}, toggle(){} };
   }
   get children() { return this._children; }
+  get parentNode() { return this.parent; }
   get textContent() { return this._text + this._children.map(c => c.textContent).join(''); }
   set textContent(v) { this._text = String(v); this._children = []; }
   appendChild(c) { c.parent = this; this._children.push(c); return c; }
+  insertBefore(c, ref) { c.parent = this; const i = this._children.indexOf(ref); if (i < 0) this._children.push(c); else this._children.splice(i, 0, c); return c; }
   replaceChildren(...cs) { this._children = []; for (const c of cs) this.appendChild(c); }
   remove() { if (this.parent) { const i = this.parent._children.indexOf(this); if (i >= 0) this.parent._children.splice(i, 1); } }
   querySelector(sel) { const cls = sel.replace('.', ''); return this._children.find(c => c.className.split(/\s+/).includes(cls) || c.tagName === sel) || null; }
@@ -421,7 +423,7 @@ const document = {
   documentElement: { dataset: {} },
   body: new E('body'),
   createElement(tag) { return new E(tag); },
-  getElementById(id) { return nodes[id] || (nodes[id] = new E('div')); },
+  getElementById(id) { return nodes[id] || (nodes[id] = Object.assign(new E('div'), { id })); },
   querySelectorAll(sel) { return document.getElementById('messages').querySelectorAll(sel); },
   addEventListener() {},
 };
@@ -453,6 +455,18 @@ const items = [
   const think = messages.querySelectorAll('thinking').find(n => n.tagName === 'details');
   if (!think || think.open) process.exit(3);
   if (!think.querySelector('summary').textContent.includes('3000')) process.exit(4);
+  // First input: pending user message must stay above the live thinking card.
+  ctx.handleEvent({ type: 'finished', data: { status: 'done' } });
+  messages._children = [];
+  messages.appendChild(document.getElementById('live-panel'));
+  ctx.appendPendingUser('hello');
+  ctx.resetLive('正在思考…');
+  ctx.appendLiveThinking('thinking');
+  const kids = messages.children;
+  if (kids[0].className !== 'msg user pending' || kids[1].id !== 'live-panel') {
+    console.error('kids=', kids.map(c => ({ cls: c.className, id: c.id })));
+    process.exit(5);
+  }
 })();
 """
     result = subprocess.run([node, "-e", script, str(WEB_DIR / "app.js")], capture_output=True, text=True)

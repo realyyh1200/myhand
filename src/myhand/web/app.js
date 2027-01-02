@@ -106,6 +106,14 @@ function showEmptyState() {
   box.appendChild(wrap);
 }
 
+function appendMessage(node) {
+  const box = $('messages');
+  // Keep the live card last so newly appended messages never appear below it.
+  if (livePanel && livePanel.parentNode === box) box.insertBefore(node, livePanel);
+  else box.appendChild(node);
+  return node;
+}
+
 function appendPendingUser(text) {
   const box = $('messages');
   removeEmptyState();
@@ -114,15 +122,14 @@ function appendPendingUser(text) {
   node.appendChild(el('div', 'role', '你'));
   const body = el('div', 'body md');
   body.innerHTML = MyHandMarkdown.renderMarkdown(text);
-  node.appendChild(body);
-  box.appendChild(node);
+  appendMessage(node);
   scrollBottom(true);
   return node;
 }
 
 function addNotice(text) {
   removeEmptyState();
-  $('messages').appendChild(el('div', 'msg notice', text));
+  appendMessage(el('div', 'msg notice', text));
   scrollBottom();
 }
 
@@ -143,7 +150,7 @@ function addErrorBanner(status, reply) {
   };
   actions.appendChild(btn);
   box.appendChild(actions);
-  $('messages').appendChild(box);
+  appendMessage(box);
   scrollBottom();
 }
 
