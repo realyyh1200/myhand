@@ -31,7 +31,7 @@ MyHand 是一个能在终端里自己执行 `bash` 命令来完成任务的 AI �
 
 不想自己装 Python、uv 或 Node.js 的话，可以直接从 GitHub Releases 下载打包好的 Windows 客户端。安装包内置 Python 3.13 与 `myhand.exe` 本地服务，装完就能用：
 
-- 最新版安装包：[MyHand-Setup-0.1.1.exe](https://github.com/realyyh1200/myhand/releases/latest/download/MyHand-Setup-0.1.1.exe)
+- 最新版安装包：[MyHand-Setup-0.1.2.exe](https://github.com/realyyh1200/myhand/releases/latest/download/MyHand-Setup-0.1.2.exe)
 - 全部版本与更新说明：[Releases 页面](https://github.com/realyyh1200/myhand/releases)
 
 下载后双击运行即可安装（用户级安装，无需管理员权限），支持 Windows 10 (1809+) / Windows 11 x64。安装包未做代码签名，SmartScreen 提示「未知发布者」时选择「更多信息 → 仍要运行」；首次启动会引导配置模型服务和 API 密钥，更多细节见「[Windows 桌面安装包](#windows-桌面安装包)」。
@@ -203,7 +203,7 @@ npm install
 npm run dist
 ```
 
-产物为 `desktop/dist/MyHand-Setup-0.1.1.exe`；只开发界面可先 `npm run bundle:cli` 再 `npm start`。
+产物为 `desktop/dist/MyHand-Setup-0.1.2.exe`；只开发界面可先 `npm run bundle:cli` 再 `npm start`。
 
 ---
 
